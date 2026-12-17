@@ -148,7 +148,7 @@ public class CodeGenService
 		{
 			node = new YamlDeserializer().Deserialize(yaml);
 		}
-		catch (Exception ex) when (ex is YamlDotNet.Core.YamlException or InvalidCastException or ArgumentException)
+		catch (Exception ex) when (ex is YamlDotNet.Core.YamlException or InvalidCastException or ArgumentException or InvalidDataException)
 		{
 			AnsiConsole.MarkupLine($"[red]Error: could not read the document: {ex.Message.EscapeMarkup()}[/]");
 			return false;

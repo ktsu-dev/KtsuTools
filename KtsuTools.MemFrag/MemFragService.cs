@@ -185,7 +185,7 @@ public class MemFragService
 					// Expected: Ctrl+C, or Tick cancelling once the target exits, is how the monitor stops.
 				}
 
-				ticker.Stop();
+				await ticker.StopAsync().ConfigureAwait(false);
 			}).ConfigureAwait(false);
 
 		// The live region clears itself when it ends, so the reason the monitor stopped is
