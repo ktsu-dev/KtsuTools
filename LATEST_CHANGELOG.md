@@ -1,7 +1,6 @@
-## v1.11.5-pre.3 (prerelease)
+## v1.11.5 (patch)
 
-Changes since v1.11.5-pre.2:
+Changes since v1.11.4:
 
-- Bump NuGet.Versioning from 8.0.0 to 8.0.1 (dependabot[bot])
-- Bump the microsoft group with 4 updates (dependabot[bot])
+- ci: call the shared Update SDKs workflow instead of the inline script (#413) (matt-edmondson)
 
