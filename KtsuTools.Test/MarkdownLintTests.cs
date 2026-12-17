@@ -65,6 +65,9 @@ public class MarkdownLintTests
 			" * Doc comment",
 			" + not a list",
 			" */",
+			"-old  ",
+			"+new\t",
+			"keep three   ",
 			closingFence);
 
 		string result = MarkdownLint.FormatMarkdown(input, configPath: null);
@@ -115,6 +118,186 @@ public class MarkdownLintTests
 		string result = MarkdownLint.FormatMarkdown(input, configPath: null);
 
 		Assert.AreEqual(input, result);
+	}
+
+	[TestMethod]
+	public void FormatMarkdownKeepsATwoSpaceHardLineBreakWithNoConfig()
+	{
+		string input = Lines("Line one  ", "Line two");
+
+		string result = MarkdownLint.FormatMarkdown(input, configPath: null);
+
+		Assert.AreEqual(input, result);
+	}
+
+	[TestMethod]
+	public void FormatMarkdownTrimsTrailingSpacesThatAreNotAHardLineBreak()
+	{
+		string result = MarkdownLint.FormatMarkdown(Lines("One space ", "Three spaces   ", "Tab\t"), configPath: null);
+
+		Assert.AreEqual(Lines("One space", "Three spaces", "Tab"), result);
+	}
+
+	[TestMethod]
+	[DataRow("{ \"MD009\": { \"br_spaces\": 3 } }", "Line one   ", "Line one   ")]
+	[DataRow("{ \"MD009\": { \"br_spaces\": 3 } }", "Line one  ", "Line one")]
+	[DataRow("{ \"MD009\": { \"br_spaces\": 1 } }", "Line one ", "Line one")]
+	[DataRow("{ \"MD009\": { \"br_spaces\": 0 } }", "Line one  ", "Line one")]
+	[DataRow("{ \"MD009\": { \"strict\": false } }", "Line one  ", "Line one  ")]
+	public void FormatMarkdownHonoursAConfiguredHardLineBreakWidth(string config, string line, string expected)
+	{
+		string configPath = Path.Join(Path.GetTempPath(), $"ktsu_mdlint_{Guid.NewGuid():N}.json");
+		File.WriteAllText(configPath, config);
+		try
+		{
+			string result = MarkdownLint.FormatMarkdown(Lines(line, "Line two"), configPath);
+
+			Assert.AreEqual(Lines(expected, "Line two"), result);
+		}
+		finally
+		{
+			File.Delete(configPath);
+		}
+	}
+
+	[TestMethod]
+	[DataRow("1. ", "   ")]
+	[DataRow("10. ", "    ")]
+	[DataRow("1) ", "   ")]
+	public void FormatMarkdownKeepsABulletNestedUnderAnOrderedItemInsideIt(string orderedMarker, string contentIndent)
+	{
+		string input = Lines(
+			$"{orderedMarker}first",
+			$"{contentIndent}- nested",
+			$"{contentIndent}  - deeper",
+			string.Empty,
+			$"{contentIndent}- after a blank line",
+			"2. second");
+
+		string result = MarkdownLint.FormatMarkdown(input, configPath: null);
+
+		Assert.AreEqual(input, result);
+	}
+
+	[TestMethod]
+	public void FormatMarkdownStillNormalizesAnOrderedItemsBulletMarker()
+	{
+		string result = MarkdownLint.FormatMarkdown(Lines("1. first", "   * nested"), configPath: null);
+
+		Assert.AreEqual(Lines("1. first", "   - nested"), result);
+	}
+
+	[TestMethod]
+	public void FormatMarkdownReindentsABulletListAfterAnOrderedListEnds()
+	{
+		string input = Lines(
+			"1. first",
+			string.Empty,
+			"Paragraph",
+			string.Empty,
+			"- top",
+			"   - nested");
+
+		string result = MarkdownLint.FormatMarkdown(input, configPath: null);
+
+		Assert.AreEqual(Lines("1. first", string.Empty, "Paragraph", string.Empty, "- top", "  - nested"), result);
+	}
+
+	[TestMethod]
+	public void FormatMarkdownReindentsBulletsNestedOnlyUnderBullets()
+	{
+		string result = MarkdownLint.FormatMarkdown(Lines("- top", "   - nested", "     - deeper"), configPath: null);
+
+		Assert.AreEqual(Lines("- top", "  - nested", "    - deeper"), result);
+	}
+
+	[TestMethod]
+	public void FormatMarkdownHonoursAJsonConfigWithComments()
+	{
+		string configPath = WriteConfig(".markdownlint.json", """
+			{
+				// Keep the asterisk bullets this repository uses
+				"MD004": false, // list marker style
+				/* block comments are JSONC too */
+				"MD012": { "maximum": 1 }
+			}
+			""");
+
+		string result = MarkdownLint.FormatMarkdown(Lines("* item"), configPath);
+
+		Assert.AreEqual(Lines("* item"), result);
+	}
+
+	[TestMethod]
+	public void FormatMarkdownHonoursAJsoncConfigWithASchemaUrl()
+	{
+		string configPath = WriteConfig(".markdownlint.jsonc", """
+			{
+				"$schema": "https://raw.githubusercontent.com/DavidAnson/markdownlint/main/schema/markdownlint-config-schema.json",
+				"MD004": false,
+			}
+			""");
+
+		string result = MarkdownLint.FormatMarkdown(Lines("* item"), configPath);
+
+		Assert.AreEqual(Lines("* item"), result);
+	}
+
+	[TestMethod]
+	[DoNotParallelize]
+	public async Task FormatMarkdownWarnsWhenItCannotParseTheConfig()
+	{
+		string configPath = WriteConfig(".markdownlint.json", "{ \"MD004\": false");
+
+		string output = await ConsoleCapture.CaptureAsync(() =>
+		{
+			_ = MarkdownLint.FormatMarkdown(Lines("* item"), configPath);
+			return Task.CompletedTask;
+		}).ConfigureAwait(false);
+
+		StringAssert.Contains(output, "ignoring markdownlint config");
+		StringAssert.Contains(output.ReplaceLineEndings(string.Empty), Path.GetFileName(Path.GetDirectoryName(configPath)!));
+	}
+
+	[TestMethod]
+	[DoNotParallelize]
+	public async Task FormatMarkdownWarnsWhenTheConfigIsJsonNull()
+	{
+		string configPath = WriteConfig(".markdownlint.json", "null");
+
+		string output = await ConsoleCapture.CaptureAsync(() =>
+		{
+			string result = MarkdownLint.FormatMarkdown(Lines("* item"), configPath);
+			Assert.AreEqual(Lines("- item"), result);
+			return Task.CompletedTask;
+		}).ConfigureAwait(false);
+
+		StringAssert.Contains(output.ReplaceLineEndings(string.Empty), "holds null rather than an object.");
+	}
+
+	[TestMethod]
+	[DoNotParallelize]
+	public async Task FormatMarkdownWarnsWhenTheConfigCannotBeRead()
+	{
+		string configPath = Path.Combine(Path.GetTempPath(), "ktsu-markdownlint-" + Guid.NewGuid().ToString("N"), ".markdownlint.json");
+
+		string output = await ConsoleCapture.CaptureAsync(() =>
+		{
+			string result = MarkdownLint.FormatMarkdown(Lines("* item"), configPath);
+			Assert.AreEqual(Lines("- item"), result);
+			return Task.CompletedTask;
+		}).ConfigureAwait(false);
+
+		StringAssert.Contains(output.ReplaceLineEndings(string.Empty), "ignoring markdownlint config");
+	}
+
+	private static string WriteConfig(string fileName, string content)
+	{
+		string directory = Path.Combine(Path.GetTempPath(), "ktsu-markdownlint-" + Guid.NewGuid().ToString("N"));
+		Directory.CreateDirectory(directory);
+		string configPath = Path.Combine(directory, fileName);
+		File.WriteAllText(configPath, content);
+		return configPath;
 	}
 
 	private static string Lines(params string[] lines) => string.Join(Environment.NewLine, lines) + Environment.NewLine;

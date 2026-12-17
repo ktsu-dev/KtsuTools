@@ -160,4 +160,60 @@ public class PackagesMigrateCpmTests
 		Assert.AreEqual("13.0.1", ReadPackageVersions()["Newtonsoft.Json"]);
 		StringAssert.Contains(await File.ReadAllTextAsync(PropsPath).ConfigureAwait(false), "<ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>");
 	}
+
+	[TestMethod]
+	public async Task MigratesAProjectInTheMsBuild2003Namespace()
+	{
+		string projectDirectory = Path.Combine(root, "Legacy");
+		Directory.CreateDirectory(projectDirectory);
+		string projectPath = Path.Combine(projectDirectory, "Legacy.csproj");
+		await File.WriteAllTextAsync(projectPath, """
+			<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+			  <ItemGroup>
+			    <PackageReference Include="Newtonsoft.Json" Version="12.0.1" />
+			  </ItemGroup>
+			</Project>
+			""").ConfigureAwait(false);
+
+		int exitCode = await BuildService().MigrateToCpmAsync(RootPath).ConfigureAwait(false);
+
+		Assert.AreEqual(0, exitCode);
+		Assert.AreEqual("12.0.1", ReadPackageVersions()["Newtonsoft.Json"]);
+
+		XDocument project = XDocument.Load(projectPath);
+		XNamespace ns = "http://schemas.microsoft.com/developer/msbuild/2003";
+		XElement reference = project.Descendants(ns + "PackageReference").Single();
+		Assert.AreEqual("Newtonsoft.Json", reference.Attribute("Include")?.Value);
+		Assert.IsNull(reference.Attribute("Version"), "A centrally managed reference keeps its Version, so restore fails with NU1008.");
+	}
+
+	[TestMethod]
+	public async Task MigratesAVersionWrittenAsAChildElement()
+	{
+		WriteProject("A", """
+			    <PackageReference Include="Newtonsoft.Json">
+			      <Version>13.0.1</Version>
+			    </PackageReference>
+			    <PackageReference Include="Polly">
+			      <Version> 8.2.0 </Version>
+			      <PrivateAssets>all</PrivateAssets>
+			    </PackageReference>
+			""");
+
+		int exitCode = await BuildService().MigrateToCpmAsync(RootPath).ConfigureAwait(false);
+
+		Assert.AreEqual(0, exitCode);
+		Dictionary<string, string?> versions = ReadPackageVersions();
+		Assert.AreEqual("13.0.1", versions["Newtonsoft.Json"]);
+		Assert.AreEqual("8.2.0", versions["Polly"]);
+
+		string projectPath = Path.Combine(root, "A", "A.csproj");
+		XDocument project = XDocument.Load(projectPath);
+		Assert.IsFalse(project.Descendants("Version").Any(), "A centrally managed reference keeps its <Version>, so restore fails with NU1008.");
+		Assert.AreEqual("all", project.Descendants("PackageReference").Single(e => e.Attribute("Include")!.Value == "Polly").Element("PrivateAssets")?.Value);
+
+		string text = (await File.ReadAllTextAsync(projectPath).ConfigureAwait(false)).ReplaceLineEndings("\n");
+		StringAssert.Contains(text, "<PackageReference Include=\"Newtonsoft.Json\" />");
+		StringAssert.Contains(text, "<PackageReference Include=\"Polly\">\n      <PrivateAssets>all</PrivateAssets>\n    </PackageReference>");
+	}
 }
