@@ -293,13 +293,16 @@ internal static partial class MarkdownLint
 	}
 
 	/// <summary>
-	/// Marks every line that belongs to a fenced code block, including the opening and closing fences.
+	/// Marks every line that belongs to a fenced code block, including the opening and closing fences,
+	/// and every line of a leading front-matter block.
 	/// </summary>
 	/// <remarks>
 	/// A fence opens with three or more backticks or tildes and closes on a line holding only the same
 	/// character, repeated at least as many times. A fence that never closes runs to the end of the
 	/// document, as CommonMark specifies. Code is never rewritten, the same way markdownlint's own
-	/// MD004, MD012 and MD018 leave code blocks alone.
+	/// MD004, MD012 and MD018 leave code blocks alone. Front matter is skipped for the same reason
+	/// markdownlint skips it: it is YAML, TOML or JSON, and a Markdown fix such as turning <c>- item</c>
+	/// into <c>* item</c> makes it invalid.
 	/// </remarks>
 	private static bool[] FindFencedLines(string[] lines)
 	{
@@ -307,7 +310,10 @@ internal static partial class MarkdownLint
 		char fenceChar = '\0';
 		int fenceLength = 0;
 
-		for (int i = 0; i < lines.Length; i++)
+		int frontMatterLines = CountFrontMatterLines(lines);
+		Array.Fill(fenced, true, 0, frontMatterLines);
+
+		for (int i = frontMatterLines; i < lines.Length; i++)
 		{
 			string trimmed = lines[i].Trim();
 
@@ -333,6 +339,42 @@ internal static partial class MarkdownLint
 		}
 
 		return fenced;
+	}
+
+	/// <summary>
+	/// Counts the lines of the front-matter block the document starts with, delimiters included.
+	/// </summary>
+	/// <remarks>
+	/// Follows markdownlint's own front-matter pattern: YAML between <c>---</c> lines, TOML opened by
+	/// <c>+++</c> and closed by <c>+++</c> or <c>...</c>, or JSON between <c>{</c> and <c>}</c>, each
+	/// starting on the first line. An opening delimiter with no closing one is not front matter.
+	/// </remarks>
+	/// <param name="lines">The document's lines.</param>
+	/// <returns>The number of lines the block spans, or 0 when the document has none.</returns>
+	private static int CountFrontMatterLines(string[] lines)
+	{
+		if (lines.Length == 0)
+		{
+			return 0;
+		}
+
+		string[] closers = lines[0].TrimEnd() switch
+		{
+			"---" => ["---"],
+			"+++" => ["+++", "..."],
+			"{" => ["}"],
+			_ => [],
+		};
+
+		for (int i = 1; i < lines.Length && closers.Length > 0; i++)
+		{
+			if (closers.Contains(lines[i].TrimEnd(), StringComparer.Ordinal))
+			{
+				return i + 1;
+			}
+		}
+
+		return 0;
 	}
 
 	private static int CountLeadingRun(string text)
