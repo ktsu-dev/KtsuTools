@@ -50,7 +50,7 @@ public class CodeGenService
 	/// </summary>
 	/// <param name="inputFile">Absolute path to the YAML AST input file.</param>
 	/// <param name="language">Target language identifier (e.g. "csharp", "cpp").</param>
-	/// <param name="outputFile">Optional absolute path to write generated code to. If null, writes to console.</param>
+	/// <param name="outputFile">Optional absolute path to write generated code to. If null, the code is written to stdout exactly as generated, with nothing around it.</param>
 	/// <param name="ct">Cancellation token.</param>
 	/// <returns>Exit code (0 for success).</returns>
 	/// <remarks>
@@ -80,8 +80,6 @@ public class CodeGenService
 			return 1;
 		}
 
-		AnsiConsole.MarkupLine($"[bold]Code Generation[/] - {generator.DisplayName}");
-
 		string yaml = await File.ReadAllTextAsync(fullPath, ct).ConfigureAwait(false);
 
 		if (!TryRead(yaml, out AstNode? node))
@@ -101,36 +99,38 @@ public class CodeGenService
 
 		string generated = generator.Generate(node!);
 
-		if (outputFile is not null)
+		// Without --output the code goes to stdout exactly as generated, with no banner or panel, so
+		// `codegen ... > out.py` and pipes get usable source. A panel wraps long lines to the terminal
+		// width, and with no terminal at all it renders as an empty box and the code is lost.
+		if (outputFile is null)
 		{
-			string outputPath = outputFile.ToString();
-
-			// The output folder is made if it is not there yet, and a path that cannot be written —
-			// an existing folder, a read-only file — is reported rather than thrown after the work is done.
-			try
-			{
-				string? outputDirectory = Path.GetDirectoryName(outputPath);
-				if (!string.IsNullOrEmpty(outputDirectory))
-				{
-					Directory.CreateDirectory(outputDirectory);
-				}
-
-				await File.WriteAllTextAsync(outputPath, generated, ct).ConfigureAwait(false);
-			}
-			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-			{
-				AnsiConsole.MarkupLine($"[red]Error: Cannot write output to '{outputPath.EscapeMarkup()}': {ex.Message.EscapeMarkup()}[/]");
-				return 1;
-			}
-
-			AnsiConsole.MarkupLine($"[green]Generated code written to: {outputPath.EscapeMarkup()}[/]");
+			await Console.Out.WriteAsync(generated.AsMemory(), ct).ConfigureAwait(false);
+			await Console.Out.FlushAsync(ct).ConfigureAwait(false);
 			return 0;
 		}
 
-		AnsiConsole.Write(new Panel(generated.EscapeMarkup())
-			.Header($"[blue]{generator.DisplayName} Output[/]")
-			.Border(BoxBorder.Rounded));
+		string outputPath = outputFile.ToString();
+		AnsiConsole.MarkupLine($"[bold]Code Generation[/] - {generator.DisplayName}");
 
+		// The output folder is made if it is not there yet, and a path that cannot be written —
+		// an existing folder, a read-only file — is reported rather than thrown after the work is done.
+		try
+		{
+			string? outputDirectory = Path.GetDirectoryName(outputPath);
+			if (!string.IsNullOrEmpty(outputDirectory))
+			{
+				Directory.CreateDirectory(outputDirectory);
+			}
+
+			await File.WriteAllTextAsync(outputPath, generated, ct).ConfigureAwait(false);
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		{
+			AnsiConsole.MarkupLine($"[red]Error: Cannot write output to '{outputPath.EscapeMarkup()}': {ex.Message.EscapeMarkup()}[/]");
+			return 1;
+		}
+
+		AnsiConsole.MarkupLine($"[green]Generated code written to: {outputPath.EscapeMarkup()}[/]");
 		return 0;
 	}
 

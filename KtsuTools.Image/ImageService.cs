@@ -160,9 +160,9 @@ public static class ImageService
 		}
 
 		string outputFilePath = OutputFilePathFor(file, outputPath);
-		if (!claimedOutputs.Add(outputFilePath))
+		if (claimedOutputs.Contains(outputFilePath))
 		{
-			// a.png and a.jpg both become a.png; the first one processed keeps the name.
+			// a.png and a.jpg both become a.png; the first one written keeps the name.
 			AnsiConsole.MarkupLine($"[yellow]Skipped {Path.GetFileName(file).EscapeMarkup()}: another input in this batch is already written to {Path.GetFileName(outputFilePath).EscapeMarkup()}.[/]");
 			return false;
 		}
@@ -172,6 +172,8 @@ public static class ImageService
 			AnsiConsole.MarkupLine($"Processing [blue]{Path.GetFileName(file).EscapeMarkup()}[/]...");
 			if (ProcessSingleImage(file, outputFilePath, targetColor, size, padding))
 			{
+				// Claimed only once written, so an input that fails (a logo.ai beside logo.png) leaves the name free.
+				claimedOutputs.Add(outputFilePath);
 				return true;
 			}
 
@@ -184,6 +186,12 @@ public static class ImageService
 		catch (ArgumentException e)
 		{
 			// A size or padding the image cannot satisfy fails this one file, not the rest of the batch.
+			AnsiConsole.MarkupLine($"[yellow]Skipped {Path.GetFileName(file).EscapeMarkup()}: {e.Message.EscapeMarkup()}[/]");
+		}
+		catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+		{
+			// An input that cannot be read (a dangling symlink, no read permission) or an output that
+			// cannot be written (read-only, locked) fails this one file, not the rest of the batch.
 			AnsiConsole.MarkupLine($"[yellow]Skipped {Path.GetFileName(file).EscapeMarkup()}: {e.Message.EscapeMarkup()}[/]");
 		}
 
@@ -304,9 +312,12 @@ public static class ImageService
 	{
 		int newSize = Math.Max(bounds.Width, bounds.Height);
 
-		// Intentionally only shrink, never grow
-		int finalSize = Math.Min(newSize, size);
-		int finalContentSize = finalSize - (padding * 2);
+		// Intentionally only shrink, never grow. The padding goes around the content, so the content
+		// is capped at what fits inside it; content smaller than that keeps its size and the output
+		// is smaller than --size. Taking the padding out of the content's own size instead would
+		// shrink small icons to slivers, and leave none at all when content <= 2 * padding.
+		int finalContentSize = Math.Min(newSize, size - (padding * 2));
+		int finalSize = finalContentSize + (padding * 2);
 
 		ImagePixels result = image
 			.Crop(bounds.X, bounds.Y, bounds.Width, bounds.Height)

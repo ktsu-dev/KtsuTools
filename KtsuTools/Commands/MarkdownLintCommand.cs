@@ -28,6 +28,12 @@ public sealed class MarkdownLintCommand(MarkdownService markdownService) : Async
 
 		using CtrlCScope scope = new();
 		AbsoluteDirectoryPath path = AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(Path.GetFullPath(settings.Path));
+
+		if (!ExistingDirectory.ExistsOrReport(path.ToString()))
+		{
+			return 1;
+		}
+
 		int modifiedCount = await markdownService.LintAsync(
 			path,
 			scope.Token).ConfigureAwait(false);

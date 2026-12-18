@@ -2,7 +2,6 @@
 
 namespace KtsuTools.Commands;
 
-using System.IO;
 using ktsu.Semantics.Paths;
 using KtsuTools.Core.UI;
 using KtsuTools.FileDedupe;
@@ -18,8 +17,10 @@ public sealed class DedupScanCommand(FileDedupeService dedupeService) : AsyncCom
 		Ensure.NotNull(settings);
 		using CtrlCScope scope = new();
 
-		AbsoluteDirectoryPath path = AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(Path.GetFullPath(settings.Path));
-		AnsiConsole.MarkupLine($"[bold]Dedup scan[/] - {path.ToString().EscapeMarkup()}");
+		if (!settings.TryStart("scan", out AbsoluteDirectoryPath? path))
+		{
+			return 1;
+		}
 
 		DedupePlan plan = await dedupeService.PlanAsync(path, scope.Token).ConfigureAwait(false);
 
