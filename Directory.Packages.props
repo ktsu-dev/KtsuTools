@@ -16,7 +16,7 @@
     <!-- Diff and Merge -->
     <PackageVersion Include="DiffPlex" Version="1.9.0" />
     <!-- Image Processing -->
-    <PackageVersion Include="ktsu.Imaging" Version="3.80.0" />
+    <PackageVersion Include="ktsu.Imaging" Version="4.0.0" />
     <!-- Serialization -->
     <PackageVersion Include="YamlDotNet" Version="18.1.1" />
     <!-- Hardware Monitoring -->
@@ -27,15 +27,15 @@
     <!-- ktsu packages -->
     <PackageVersion Include="ktsu.IntervalAction" Version="1.8.1" />
     <PackageVersion Include="ktsu.AppDataStorage" Version="1.19.5" />
-    <PackageVersion Include="ktsu.Coder" Version="3.20.0" />
+    <PackageVersion Include="ktsu.Coder" Version="3.20.2" />
     <PackageVersion Include="ktsu.Extensions" Version="1.10.2" />
     <PackageVersion Include="ktsu.GitIntegration" Version="4.3.1" />
     <PackageVersion Include="ktsu.RunCommand" Version="1.9.6" />
     <PackageVersion Include="ktsu.Frontmatter" Version="1.4.8" />
     <PackageVersion Include="ktsu.TextFilter" Version="1.7.13" />
-    <PackageVersion Include="ktsu.Semantics.Paths" Version="6.0.3" />
-    <PackageVersion Include="ktsu.Semantics.Strings" Version="6.0.3" />
-    <PackageVersion Include="ktsu.CredentialCache" Version="1.4.3" />
+    <PackageVersion Include="ktsu.Semantics.Paths" Version="6.0.4" />
+    <PackageVersion Include="ktsu.Semantics.Strings" Version="6.0.4" />
+    <PackageVersion Include="ktsu.CredentialCache" Version="1.4.4" />
     <!-- SDK-required packages -->
     <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="11.0.101" />
     <PackageVersion Include="Microsoft.SourceLink.AzureRepos.Git" Version="11.0.101" />
