@@ -281,17 +281,7 @@ internal static partial class UnusedPackageAnalyzer
 		}
 	}
 
-	private static List<string> FindProjectFiles(string path)
-	{
-		if (File.Exists(path) && path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
-		{
-			return [path];
-		}
-
-		return Directory.Exists(path)
-			? [.. Directory.EnumerateFiles(path, "*.csproj", SearchOption.AllDirectories)]
-			: [];
-	}
+	private static List<string> FindProjectFiles(string path) => ProjectFiles.Find(path);
 
 	/// <summary>
 	/// The namespaces and raw text a single project's source refers to, built once per

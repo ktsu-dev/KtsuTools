@@ -16,7 +16,7 @@ public sealed class PackagesMigrateCpmCommand(PackagesService packagesService) :
 	public sealed class Settings : CommandSettings
 	{
 		[CommandOption("--path <PATH>", isRequired: true)]
-		[Description("Path to the project or solution to migrate")]
+		[Description("Path to the project, solution or directory to migrate")]
 		public required string Path { get; init; }
 	}
 
@@ -24,9 +24,13 @@ public sealed class PackagesMigrateCpmCommand(PackagesService packagesService) :
 	{
 		Ensure.NotNull(settings);
 		using CtrlCScope scope = new();
-		AbsoluteDirectoryPath path = AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(Path.GetFullPath(settings.Path));
-		return await packagesService.MigrateToCpmAsync(
-			path,
-			scope.Token).ConfigureAwait(false);
+		string fullPath = Path.GetFullPath(settings.Path);
+		return File.Exists(fullPath)
+			? await packagesService.MigrateToCpmAsync(
+				AbsoluteFilePath.Create<AbsoluteFilePath>(fullPath),
+				scope.Token).ConfigureAwait(false)
+			: await packagesService.MigrateToCpmAsync(
+				AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(fullPath),
+				scope.Token).ConfigureAwait(false);
 	}
 }
