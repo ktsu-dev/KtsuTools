@@ -332,6 +332,67 @@ public class ImageServiceTests
 	}
 
 	[TestMethod]
+	[DataRow("red")]
+	[DataRow("#FF880080")]
+	[DataRow("#GG0000")]
+	[DataRow("#12")]
+	[DataRow("")]
+	public void SettingsRejectAColorThatIsNotHex(string color)
+	{
+		ImageProcessCommand.Settings settings = new() { InputPath = "in", OutputPath = "out", Color = color, Size = 128, Padding = 0 };
+
+		ValidationResult result = settings.Validate();
+
+		Assert.IsFalse(result.Successful);
+		Assert.AreEqual($"--color must be a hex color such as #FFF or #FFFFFF, not '{color}'", result.Message);
+	}
+
+	[TestMethod]
+	[DataRow("#FFF")]
+	[DataRow("#ff8800")]
+	[DataRow("ABCDEF")]
+	public void SettingsAcceptAHexColor(string color)
+	{
+		ImageProcessCommand.Settings settings = new() { InputPath = "in", OutputPath = "out", Color = color, Size = 128, Padding = 0 };
+
+		Assert.IsTrue(settings.Validate().Successful);
+	}
+
+	[TestMethod]
+	[DataRow("red")]
+	[DataRow("#FF880080")]
+	[DataRow("#GG0000")]
+	public async Task ProcessAsyncRefusesAColorThatIsNotHexAndCreatesNoOutputDirectory(string color)
+	{
+		string root = CreateTempDirectory();
+		try
+		{
+			string input = Path.Join(root, "in");
+			string output = Path.Join(root, "out");
+			Directory.CreateDirectory(input);
+			SavePng(Path.Join(input, "a.png"), width: 40, height: 40, new PixelBounds(0, 0, 40, 40));
+
+			int processed = await ImageService.ProcessAsync(
+				AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(input),
+				AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(output),
+				color).ConfigureAwait(false);
+
+			Assert.AreEqual(0, processed);
+			Assert.IsFalse(Directory.Exists(output), "The color check runs before the output directory is created.");
+		}
+		finally
+		{
+			Directory.Delete(root, recursive: true);
+		}
+	}
+
+	[TestMethod]
+	[DataRow("red")]
+	[DataRow("#GG0000")]
+	public void ParseHexColorRejectsNonHexDigitsWithArgumentException(string color) =>
+		Assert.ThrowsExactly<ArgumentException>(() => ImageService.ParseHexColor(color));
+
+	[TestMethod]
 	public void SettingsAcceptTheDefaults()
 	{
 		ImageProcessCommand.Settings settings = new() { InputPath = "in", OutputPath = "out", Size = 128, Padding = 0 };
