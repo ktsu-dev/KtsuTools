@@ -292,9 +292,12 @@ public static class ImageService
 	{
 		int newSize = Math.Max(bounds.Width, bounds.Height);
 
-		// Intentionally only shrink, never grow
-		int finalSize = Math.Min(newSize, size);
-		int finalContentSize = finalSize - (padding * 2);
+		// Intentionally only shrink, never grow. The padding goes around the content, so the content
+		// is capped at what fits inside it; content smaller than that keeps its size and the output
+		// is smaller than --size. Taking the padding out of the content's own size instead would
+		// shrink small icons to slivers, and leave none at all when content <= 2 * padding.
+		int finalContentSize = Math.Min(newSize, size - (padding * 2));
+		int finalSize = finalContentSize + (padding * 2);
 
 		ImagePixels result = image
 			.Crop(bounds.X, bounds.Y, bounds.Width, bounds.Height)
