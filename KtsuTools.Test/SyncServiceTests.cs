@@ -139,6 +139,28 @@ public class SyncServiceTests
 	}
 
 	[TestMethod]
+	public async Task BaseBranchesForLeavesOutARepoThatWasAlreadyOnTheSyncBranch()
+	{
+		// Starting a run while on the sync branch records the sync branch as the one to return to,
+		// and a pull request from it into itself is rejected (#417).
+		using TempGitRepo repo = TempGitRepo.WithInitialCommit();
+		_ = repo.CommitOnBranch("sync/shared", "earlier.txt", "from a previous run", "KtsuTools");
+		repo.Checkout("sync/shared");
+
+		SyncService.BranchSwitch? branchSwitch = await SyncGit.SwitchToSyncBranchAsync(repo.Root, "sync/shared").ConfigureAwait(false);
+		Assert.IsNotNull(branchSwitch);
+
+		Dictionary<string, string> bases = SyncService.BaseBranchesFor(
+		[
+			branchSwitch,
+			new SyncService.BranchSwitch("/repo-b", "main", "bbbb2222"),
+		], "sync/shared");
+
+		Assert.IsFalse(bases.ContainsKey(repo.Root), "A pull request must never be opened from the sync branch into itself.");
+		Assert.AreEqual("main", bases["/repo-b"]);
+	}
+
+	[TestMethod]
 	public async Task RestoreBranchReturnsToTheOriginalBranchAndKeepsTheSyncCommit()
 	{
 		using TempGitRepo repo = TempGitRepo.WithInitialCommit();
