@@ -148,9 +148,9 @@ public static class ImageService
 		}
 
 		string outputFilePath = OutputFilePathFor(file, outputPath);
-		if (!claimedOutputs.Add(outputFilePath))
+		if (claimedOutputs.Contains(outputFilePath))
 		{
-			// a.png and a.jpg both become a.png; the first one processed keeps the name.
+			// a.png and a.jpg both become a.png; the first one written keeps the name.
 			AnsiConsole.MarkupLine($"[yellow]Skipped {Path.GetFileName(file).EscapeMarkup()}: another input in this batch is already written to {Path.GetFileName(outputFilePath).EscapeMarkup()}.[/]");
 			return false;
 		}
@@ -160,6 +160,8 @@ public static class ImageService
 			AnsiConsole.MarkupLine($"Processing [blue]{Path.GetFileName(file).EscapeMarkup()}[/]...");
 			if (ProcessSingleImage(file, outputFilePath, targetColor, size, padding))
 			{
+				// Claimed only once written, so an input that fails (a logo.ai beside logo.png) leaves the name free.
+				claimedOutputs.Add(outputFilePath);
 				return true;
 			}
 

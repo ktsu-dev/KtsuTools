@@ -198,6 +198,31 @@ public class ImageServiceTests
 	}
 
 	[TestMethod]
+	public async Task ProcessAsyncWritesAnImageWhoseOutputNameAnEarlierUndecodableInputWouldHaveTaken()
+	{
+		string root = CreateTempDirectory();
+		try
+		{
+			string input = Path.Join(root, "in");
+			string output = Path.Join(root, "out");
+			Directory.CreateDirectory(input);
+
+			// logo.ai sorts before logo.png and maps to the same output, but cannot be decoded.
+			await File.WriteAllTextAsync(Path.Join(input, "logo.ai"), "%!PS-Adobe-3.0 not an image").ConfigureAwait(false);
+			SavePng(Path.Join(input, "logo.png"), width: 10, height: 10, new PixelBounds(1, 1, 3, 3));
+
+			int processed = await ProcessAsync(input, output).ConfigureAwait(false);
+
+			Assert.AreEqual(1, processed, "An input that failed must not keep the output name from the real image.");
+			Assert.IsTrue(File.Exists(Path.Join(output, "logo.png")));
+		}
+		finally
+		{
+			Directory.Delete(root, recursive: true);
+		}
+	}
+
+	[TestMethod]
 	public async Task ProcessAsyncRefusesNegativePaddingAndWritesNothing()
 	{
 		string root = CreateTempDirectory();
