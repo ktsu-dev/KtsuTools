@@ -220,7 +220,7 @@ internal static partial class MarkdownLint
 			return content;
 		}
 
-		char marker = GetListMarkerStyle(config);
+		ListMarkerStyle markerStyle = new(GetConfigString(config, "MD004", "style", "consistent"));
 		int indent = GetConfigInt(config, "MD007", "indent", 2);
 
 		string[] lines = content.Split(Environment.NewLine);
@@ -233,7 +233,7 @@ internal static partial class MarkdownLint
 		{
 			if (!fenced[i])
 			{
-				lines[i] = FixListMarker(lines[i], marker, indent, enclosing);
+				lines[i] = FixListMarker(lines[i], markerStyle, indent, enclosing);
 			}
 		}
 
@@ -244,7 +244,7 @@ internal static partial class MarkdownLint
 	/// Normalises one line's bullet marker and, when every list item enclosing it is unordered, its
 	/// indentation, updating <paramref name="enclosing"/> for the lines that follow.
 	/// </summary>
-	private static string FixListMarker(string line, char marker, int indent, List<(int Indent, bool Ordered)> enclosing)
+	private static string FixListMarker(string line, ListMarkerStyle markerStyle, int indent, List<(int Indent, bool Ordered)> enclosing)
 	{
 		string trimmed = line.TrimStart();
 		int leadingSpaces = line.Length - trimmed.Length;
@@ -266,6 +266,7 @@ internal static partial class MarkdownLint
 
 		enclosing.RemoveAll(item => item.Indent >= leadingSpaces);
 		bool underOrderedItem = enclosing.Exists(item => item.Ordered);
+		int nesting = enclosing.Count(item => !item.Ordered);
 		enclosing.Add((leadingSpaces, ordered));
 
 		if (!bullet)
@@ -273,6 +274,7 @@ internal static partial class MarkdownLint
 			return line;
 		}
 
+		char marker = markerStyle.Resolve(trimmed[0], nesting);
 		string newIndent = underOrderedItem ? line[..leadingSpaces] : new(' ', leadingSpaces / indent * indent);
 		return $"{newIndent}{marker} {trimmed[2..]}";
 	}
@@ -336,14 +338,48 @@ internal static partial class MarkdownLint
 		return length;
 	}
 
-	private static char GetListMarkerStyle(Dictionary<string, JsonElement>? config)
+	/// <summary>
+	/// The bullet marker MD004 expects for each list item, following markdownlint's styles.
+	/// </summary>
+	/// <remarks>
+	/// <c>consistent</c>, markdownlint's default, takes the document's first bullet marker.
+	/// <c>sublist</c> takes the first marker seen at each nesting level, moving to the next of
+	/// <c>*</c>, <c>+</c>, <c>-</c> when that would repeat the parent level's marker. A style
+	/// markdownlint does not define is treated as <c>consistent</c>, so it never rewrites a
+	/// document into a style nobody configured.
+	/// </remarks>
+	private sealed class ListMarkerStyle(string style)
 	{
-		string style = GetConfigString(config, "MD004", "style", "dash");
-		return style switch
+		private readonly Dictionary<int, char> markersByNesting = [];
+		private char? documentMarker;
+
+		internal char Resolve(char original, int nesting) => style switch
 		{
 			"asterisk" => '*',
 			"plus" => '+',
-			_ => '-',
+			"dash" => '-',
+			"sublist" => ResolveSublist(original, nesting),
+			_ => documentMarker ??= original,
+		};
+
+		private char ResolveSublist(char original, int nesting)
+		{
+			if (!markersByNesting.TryGetValue(nesting, out char marker))
+			{
+				marker = markersByNesting.TryGetValue(nesting - 1, out char parent) && parent == original
+					? NextMarker(original)
+					: original;
+				markersByNesting[nesting] = marker;
+			}
+
+			return marker;
+		}
+
+		private static char NextMarker(char marker) => marker switch
+		{
+			'*' => '+',
+			'+' => '-',
+			_ => '*',
 		};
 	}
 
