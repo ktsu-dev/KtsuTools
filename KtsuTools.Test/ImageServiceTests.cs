@@ -198,6 +198,56 @@ public class ImageServiceTests
 	}
 
 	[TestMethod]
+	public async Task ProcessAsyncSkipsADanglingSymlinkAndFinishesTheBatch()
+	{
+		string root = CreateTempDirectory();
+		try
+		{
+			string input = Path.Join(root, "in");
+			string output = Path.Join(root, "out");
+			Directory.CreateDirectory(input);
+			SavePng(Path.Join(input, "a.png"), width: 10, height: 10, new PixelBounds(1, 1, 3, 3));
+			File.CreateSymbolicLink(Path.Join(input, "b-broken.png"), Path.Join(root, "missing", "x.png"));
+			SavePng(Path.Join(input, "c.png"), width: 10, height: 10, new PixelBounds(1, 1, 3, 3));
+
+			int processed = await ProcessAsync(input, output).ConfigureAwait(false);
+
+			Assert.AreEqual(2, processed);
+			Assert.IsTrue(File.Exists(Path.Join(output, "c.png")), "An input that cannot be read must not stop the rest of the batch.");
+		}
+		finally
+		{
+			Directory.Delete(root, recursive: true);
+		}
+	}
+
+	[TestMethod]
+	public async Task ProcessAsyncSkipsAnOutputItCannotWriteAndFinishesTheBatch()
+	{
+		string root = CreateTempDirectory();
+		try
+		{
+			string input = Path.Join(root, "in");
+			string output = Path.Join(root, "out");
+			Directory.CreateDirectory(input);
+			SavePng(Path.Join(input, "a.png"), width: 10, height: 10, new PixelBounds(1, 1, 3, 3));
+			SavePng(Path.Join(input, "b.png"), width: 10, height: 10, new PixelBounds(1, 1, 3, 3));
+
+			// A directory where a.png's output belongs makes the save fail.
+			Directory.CreateDirectory(Path.Join(output, "a.png"));
+
+			int processed = await ProcessAsync(input, output).ConfigureAwait(false);
+
+			Assert.AreEqual(1, processed);
+			Assert.IsTrue(File.Exists(Path.Join(output, "b.png")), "An output that cannot be written must not stop the rest of the batch.");
+		}
+		finally
+		{
+			Directory.Delete(root, recursive: true);
+		}
+	}
+
+	[TestMethod]
 	public async Task ProcessAsyncRefusesNegativePaddingAndWritesNothing()
 	{
 		string root = CreateTempDirectory();
