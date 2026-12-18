@@ -183,6 +183,68 @@ public class PackagesUpdateTests
 	}
 
 	[TestMethod]
+	public async Task UpdateBumpsAVersionDeclaredAsAChildElement()
+	{
+		string projectPath = Path.Join(root, "Sample.csproj");
+		string original = string.Join("\n",
+			"<Project Sdk=\"Microsoft.NET.Sdk\">",
+			"  <ItemGroup>",
+			"    <PackageReference Include=\"Pinned.Pkg\">",
+			"      <Version>12.0.1</Version>",
+			"    </PackageReference>",
+			"  </ItemGroup>",
+			"</Project>",
+			string.Empty);
+		await File.WriteAllTextAsync(projectPath, original).ConfigureAwait(false);
+
+		(int exitCode, string output) = await RunUpdateAsync(_ => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+		{
+			Content = new StringContent("""{"versions":["12.0.1","13.0.4"]}"""),
+		}).ConfigureAwait(false);
+
+		Assert.AreEqual(0, exitCode, output);
+		StringAssert.Contains(output, "1 package(s) updated", StringComparison.Ordinal);
+		Assert.AreEqual(
+			original.Replace("<Version>12.0.1</Version>", "<Version>13.0.4</Version>", StringComparison.Ordinal),
+			await File.ReadAllTextAsync(projectPath).ConfigureAwait(false));
+	}
+
+	[TestMethod]
+	public async Task UpdateVersionInFileKeepsWhitespaceAroundAChildElementVersion()
+	{
+		string projectPath = Path.Join(root, "Sample.csproj");
+		string original = string.Join("\n",
+			"<Project Sdk=\"Microsoft.NET.Sdk\">",
+			"  <ItemGroup>",
+			"    <PackageReference Include=\"Pinned.Pkg\">",
+			"      <Version> 12.0.1 </Version>",
+			"    </PackageReference>",
+			"  </ItemGroup>",
+			"</Project>",
+			string.Empty);
+		await File.WriteAllTextAsync(projectPath, original).ConfigureAwait(false);
+
+		bool changed = await PackagesService.UpdatePackageVersionInFileAsync(projectPath, "Pinned.Pkg", "13.0.4", CancellationToken.None).ConfigureAwait(false);
+
+		Assert.IsTrue(changed);
+		Assert.AreEqual(
+			original.Replace("12.0.1", "13.0.4", StringComparison.Ordinal),
+			await File.ReadAllTextAsync(projectPath).ConfigureAwait(false));
+	}
+
+	[TestMethod]
+	public async Task UpdateVersionInFileReportsNoChangeAndLeavesTheFileAloneWhenNothingIsBumped()
+	{
+		string projectPath = await WritePinnedProjectAsync().ConfigureAwait(false);
+		File.SetLastWriteTimeUtc(projectPath, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+		bool changed = await PackagesService.UpdatePackageVersionInFileAsync(projectPath, "Other.Pkg", "13.0.4", CancellationToken.None).ConfigureAwait(false);
+
+		Assert.IsFalse(changed);
+		Assert.AreEqual(new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc), File.GetLastWriteTimeUtc(projectPath));
+	}
+
+	[TestMethod]
 	[DataRow("nuget.org")]
 	[DataRow("https://api.nuget.org/v3/index.json")]
 	public async Task UpdateRefusesAnUnsupportedSource(string source)
