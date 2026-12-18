@@ -295,7 +295,12 @@ public class SyncService(IProcessService processService, IGitHubService? gitHubS
 			return 0;
 		}
 
-		Dictionary<string, string> baseBranchByRepoRoot = BaseBranchesFor(branchSwitches);
+		foreach (BranchSwitch branchSwitch in branchSwitches.Where(s => IsSyncBranch(s, branchName)))
+		{
+			AnsiConsole.MarkupLine($"[yellow]Already on {branchName.EscapeMarkup()} before the sync, so there is no base branch to open a pull request against:[/] {branchSwitch.RepoRoot.EscapeMarkup()}");
+		}
+
+		Dictionary<string, string> baseBranchByRepoRoot = BaseBranchesFor(branchSwitches, branchName);
 
 		SyncPullRequestOpener opener = new(processService, gitHubService);
 		return await opener.OpenAsync(pushedRepoRoots, branchName, baseBranchByRepoRoot, syncedFiles, ct).ConfigureAwait(false);
@@ -304,22 +309,28 @@ public class SyncService(IProcessService processService, IGitHubService? gitHubS
 	/// <summary>
 	/// Maps each repository to the branch it was on before the sync, which is what a pull request
 	/// from the sync branch targets. A detached HEAD is recorded as a sha rather than a branch and
-	/// is left out, since a pull request cannot target a commit.
+	/// is left out, since a pull request cannot target a commit. So is a repository that was already
+	/// on the sync branch, since a pull request from a branch into itself is rejected.
 	/// </summary>
 	/// <param name="branchSwitches">The switches recorded when the sync branch was checked out.</param>
+	/// <param name="branchName">The sync branch the pull requests are opened from.</param>
 	/// <returns>The base branch for each repository root.</returns>
-	internal static Dictionary<string, string> BaseBranchesFor(IReadOnlyList<BranchSwitch> branchSwitches)
+	internal static Dictionary<string, string> BaseBranchesFor(IReadOnlyList<BranchSwitch> branchSwitches, string branchName)
 	{
 		Dictionary<string, string> baseBranches = new(StringComparer.Ordinal);
 
 		foreach (BranchSwitch branchSwitch in branchSwitches
-			.Where(s => !string.Equals(s.OriginalBranch, s.OriginalTipSha, StringComparison.Ordinal)))
+			.Where(s => !string.Equals(s.OriginalBranch, s.OriginalTipSha, StringComparison.Ordinal))
+			.Where(s => !IsSyncBranch(s, branchName)))
 		{
 			baseBranches[branchSwitch.RepoRoot] = branchSwitch.OriginalBranch;
 		}
 
 		return baseBranches;
 	}
+
+	private static bool IsSyncBranch(BranchSwitch branchSwitch, string branchName) =>
+		string.Equals(branchSwitch.OriginalBranch, branchName, StringComparison.Ordinal);
 
 	/// <summary>
 	/// Resolves the directories to scan from a workspace path, explicit repository paths, and a file

@@ -481,7 +481,7 @@ public class SyncPullRequestsTests
 		[
 			new SyncService.BranchSwitch("/repo-a", "main", "aaaa1111"),
 			new SyncService.BranchSwitch("/repo-b", "develop", "bbbb2222"),
-		]);
+		], "sync/shared");
 
 		Assert.AreEqual(2, bases.Count);
 		Assert.AreEqual("main", bases["/repo-a"]);
@@ -495,7 +495,7 @@ public class SyncPullRequestsTests
 		Dictionary<string, string> bases = SyncService.BaseBranchesFor(
 		[
 			new SyncService.BranchSwitch("/repo-a", "cccc3333", "cccc3333"),
-		]);
+		], "sync/shared");
 
 		Assert.AreEqual(0, bases.Count);
 	}
