@@ -248,6 +248,41 @@ public class ImageServiceTests
 	}
 
 	[TestMethod]
+	[DataRow(16)]
+	[DataRow(12)]
+	[DataRow(17)]
+	public async Task ProcessAsyncPadsContentNoLargerThanTwicePaddingAndFinishesTheBatch(int contentSize)
+	{
+		string root = CreateTempDirectory();
+		try
+		{
+			string input = Path.Join(root, "in");
+			string output = Path.Join(root, "out");
+			Directory.CreateDirectory(input);
+			SavePng(Path.Join(input, "a-small.png"), width: 20, height: 20, new PixelBounds(0, 0, contentSize, contentSize));
+			SavePng(Path.Join(input, "b-normal.png"), width: 40, height: 40, new PixelBounds(0, 0, 40, 40));
+
+			int processed = await ImageService.ProcessAsync(
+				AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(input),
+				AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(output),
+				size: 128,
+				padding: 8).ConfigureAwait(false);
+
+			Assert.AreEqual(2, processed, "Content no larger than twice the padding must still be written, and must not stop the batch.");
+			Assert.IsTrue(File.Exists(Path.Join(output, "b-normal.png")));
+			ImagePixels small = ImageDecoder.Load(Path.Join(output, "a-small.png"));
+			Assert.AreEqual(contentSize + 16, small.Width, "The padding is added around the content rather than carved out of it.");
+			Assert.AreEqual(contentSize + 16, small.Height);
+			Assert.AreEqual((byte)255, small.GetPixel(8, 8).A, "The content starts inside the padding.");
+			Assert.AreEqual((byte)0, small.GetPixel(7, 7).A, "The padding is transparent.");
+		}
+		finally
+		{
+			Directory.Delete(root, recursive: true);
+		}
+	}
+
+	[TestMethod]
 	[DataRow(1, 0)]
 	[DataRow(3, 1)]
 	[DataRow(5, 2)]
