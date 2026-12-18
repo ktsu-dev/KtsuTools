@@ -245,6 +245,47 @@ public class PackagesUpdateTests
 	}
 
 	[TestMethod]
+	public async Task UpdateFailsWhenTheVersionCannotBeWrittenBack()
+	{
+		// The project changes under the run between the lookup and the write, so there is nothing
+		// left to bump: the run must not report an update the file doesn't hold.
+		string projectPath = await WritePinnedProjectAsync().ConfigureAwait(false);
+		const string Replaced = "<Project Sdk=\"Microsoft.NET.Sdk\" />\n";
+
+		(int exitCode, string output) = await RunUpdateAsync(_ =>
+		{
+			File.WriteAllText(projectPath, Replaced);
+			return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+			{
+				Content = new StringContent("""{"versions":["12.0.1","13.0.4"]}"""),
+			};
+		}).ConfigureAwait(false);
+
+		Assert.AreEqual(1, exitCode, output);
+		StringAssert.Contains(output, "Pinned.Pkg was not updated", StringComparison.Ordinal);
+		StringAssert.Contains(output, "0 package(s) updated", StringComparison.Ordinal);
+		StringAssert.Contains(output, "1 package(s) could not be checked or updated", StringComparison.Ordinal);
+		Assert.AreEqual(Replaced, await File.ReadAllTextAsync(projectPath).ConfigureAwait(false));
+	}
+
+	[TestMethod]
+	[DataRow("<PackageReference Include=\"Pinned.Pkg\" Version=\"14.0.0\" />")]
+	[DataRow("<PackageReference Include=\"Pinned.Pkg\"><Version>14.0.0</Version></PackageReference>")]
+	[DataRow("<PackageReference Include=\"Pinned.Pkg\"><Version>  </Version></PackageReference>")]
+	[DataRow("<PackageReference Include=\"Pinned.Pkg\" />")]
+	public async Task UpdateVersionInFileLeavesAReferenceWithNothingToBumpAlone(string reference)
+	{
+		string projectPath = Path.Join(root, "Sample.csproj");
+		string original = "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    " + reference + "\n  </ItemGroup>\n</Project>\n";
+		await File.WriteAllTextAsync(projectPath, original).ConfigureAwait(false);
+
+		bool changed = await PackagesService.UpdatePackageVersionInFileAsync(projectPath, "Pinned.Pkg", "13.0.4", CancellationToken.None).ConfigureAwait(false);
+
+		Assert.IsFalse(changed);
+		Assert.AreEqual(original, await File.ReadAllTextAsync(projectPath).ConfigureAwait(false));
+	}
+
+	[TestMethod]
 	[DataRow("nuget.org")]
 	[DataRow("https://api.nuget.org/v3/index.json")]
 	public async Task UpdateRefusesAnUnsupportedSource(string source)
