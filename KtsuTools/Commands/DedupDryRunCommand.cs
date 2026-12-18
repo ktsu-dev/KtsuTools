@@ -2,7 +2,6 @@
 
 namespace KtsuTools.Commands;
 
-using System.IO;
 using ktsu.Semantics.Paths;
 using KtsuTools.Core.UI;
 using KtsuTools.FileDedupe;
@@ -18,14 +17,10 @@ public sealed class DedupDryRunCommand(FileDedupeService dedupeService) : AsyncC
 		Ensure.NotNull(settings);
 		using CtrlCScope scope = new();
 
-		AbsoluteDirectoryPath path = AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(Path.GetFullPath(settings.Path));
-
-		if (!ExistingDirectory.ExistsOrReport(path.ToString()))
+		if (!settings.TryStart("dry-run", out AbsoluteDirectoryPath? path))
 		{
 			return 1;
 		}
-
-		AnsiConsole.MarkupLine($"[bold]Dedup dry-run[/] - {path.ToString().EscapeMarkup()}");
 
 		DedupePlan plan = await dedupeService.PlanAsync(path, scope.Token).ConfigureAwait(false);
 
