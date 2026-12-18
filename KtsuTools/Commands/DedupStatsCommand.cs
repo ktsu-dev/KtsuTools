@@ -20,11 +20,15 @@ public sealed class DedupStatsCommand(FileDedupeService dedupeService) : AsyncCo
 		using CtrlCScope scope = new();
 
 		AbsoluteDirectoryPath path = AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(Path.GetFullPath(settings.Path));
+
+		if (!ExistingDirectory.ExistsOrReport(path.ToString()))
+		{
+			return 1;
+		}
+
 		AnsiConsole.MarkupLine($"[bold]Dedup stats[/] - {path.ToString().EscapeMarkup()}");
 
-		int filesScanned = Directory.Exists(path.ToString())
-			? FileDedupeService.EnumerateRegularFiles(path.ToString()).Count
-			: 0;
+		int filesScanned = FileDedupeService.EnumerateRegularFiles(path.ToString()).Count;
 
 		DedupePlan plan = await dedupeService.PlanAsync(path, scope.Token).ConfigureAwait(false);
 		DedupeStats stats = dedupeService.Summarize(plan, filesScanned);

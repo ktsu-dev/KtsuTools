@@ -28,6 +28,12 @@ public sealed class DedupDeleteCommand(FileDedupeService dedupeService) : AsyncC
 		using CtrlCScope scope = new();
 
 		AbsoluteDirectoryPath path = AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(Path.GetFullPath(settings.Path));
+
+		if (!ExistingDirectory.ExistsOrReport(path.ToString()))
+		{
+			return 1;
+		}
+
 		AnsiConsole.MarkupLine($"[bold]Dedup delete[/] - {path.ToString().EscapeMarkup()}");
 
 		DedupePlan plan = await dedupeService.PlanAsync(path, scope.Token).ConfigureAwait(false);

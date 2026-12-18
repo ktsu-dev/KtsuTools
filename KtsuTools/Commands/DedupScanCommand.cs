@@ -19,6 +19,12 @@ public sealed class DedupScanCommand(FileDedupeService dedupeService) : AsyncCom
 		using CtrlCScope scope = new();
 
 		AbsoluteDirectoryPath path = AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(Path.GetFullPath(settings.Path));
+
+		if (!ExistingDirectory.ExistsOrReport(path.ToString()))
+		{
+			return 1;
+		}
+
 		AnsiConsole.MarkupLine($"[bold]Dedup scan[/] - {path.ToString().EscapeMarkup()}");
 
 		DedupePlan plan = await dedupeService.PlanAsync(path, scope.Token).ConfigureAwait(false);

@@ -118,6 +118,39 @@ public sealed class DedupCommandTests : IDisposable
 		Assert.AreEqual($"Command '{verb}' is missing required option 'path'.", exception.Message);
 	}
 
+	[TestMethod]
+	[DataRow("scan")]
+	[DataRow("dry-run")]
+	[DataRow("stats")]
+	[DataRow("dedupe")]
+	public async Task EachVerbExitsNonZeroForAPathThatDoesNotExist(string verb)
+	{
+		string missing = Path.Join(root, "nope");
+
+		string[] args = verb == "dedupe"
+			? ["dedup", verb, "--path", missing, "--yes"]
+			: ["dedup", verb, "--path", missing];
+
+		(int exit, string output) = await RunAsync(args).ConfigureAwait(false);
+
+		Assert.AreEqual(1, exit);
+		StringAssert.Contains(output, "does not exist", StringComparison.Ordinal);
+		Assert.DoesNotContain("Nothing to delete", output);
+		Assert.DoesNotContain("No duplicate groups found", output);
+		Assert.DoesNotContain("Files scanned", output);
+	}
+
+	[TestMethod]
+	[DataRow("scan")]
+	[DataRow("stats")]
+	public async Task EachVerbExitsNonZeroForAPathThatIsAFile(string verb)
+	{
+		(int exit, string output) = await RunAsync("dedup", verb, "--path", Path.Join(root, "a.txt")).ConfigureAwait(false);
+
+		Assert.AreEqual(1, exit);
+		StringAssert.Contains(output, "--path takes a directory", StringComparison.Ordinal);
+	}
+
 	private static async Task<(int Exit, string Output)> RunAsync(params string[] args)
 	{
 		CommandApp app = BuildApp();

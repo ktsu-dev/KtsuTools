@@ -38,6 +38,12 @@ public sealed class MarkdownCleanCommand(MarkdownService markdownService) : Asyn
 
 		using CtrlCScope scope = new();
 		AbsoluteDirectoryPath path = AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(Path.GetFullPath(settings.Path));
+
+		if (!ExistingDirectory.ExistsOrReport(path.ToString()))
+		{
+			return 1;
+		}
+
 		int modifiedCount = await markdownService.CleanAsync(
 			path,
 			settings.ApplyLinting,
