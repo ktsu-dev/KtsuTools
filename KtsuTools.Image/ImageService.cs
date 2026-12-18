@@ -174,6 +174,12 @@ public static class ImageService
 			// A size or padding the image cannot satisfy fails this one file, not the rest of the batch.
 			AnsiConsole.MarkupLine($"[yellow]Skipped {Path.GetFileName(file).EscapeMarkup()}: {e.Message.EscapeMarkup()}[/]");
 		}
+		catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+		{
+			// An input that cannot be read (a dangling symlink, no read permission) or an output that
+			// cannot be written (read-only, locked) fails this one file, not the rest of the batch.
+			AnsiConsole.MarkupLine($"[yellow]Skipped {Path.GetFileName(file).EscapeMarkup()}: {e.Message.EscapeMarkup()}[/]");
+		}
 
 		return false;
 	}
