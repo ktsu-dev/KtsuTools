@@ -198,6 +198,31 @@ public class ImageServiceTests
 	}
 
 	[TestMethod]
+	public async Task ProcessAsyncWritesAnImageWhoseOutputNameAnEarlierUndecodableInputWouldHaveTaken()
+	{
+		string root = CreateTempDirectory();
+		try
+		{
+			string input = Path.Join(root, "in");
+			string output = Path.Join(root, "out");
+			Directory.CreateDirectory(input);
+
+			// logo.ai sorts before logo.png and maps to the same output, but cannot be decoded.
+			await File.WriteAllTextAsync(Path.Join(input, "logo.ai"), "%!PS-Adobe-3.0 not an image").ConfigureAwait(false);
+			SavePng(Path.Join(input, "logo.png"), width: 10, height: 10, new PixelBounds(1, 1, 3, 3));
+
+			int processed = await ProcessAsync(input, output).ConfigureAwait(false);
+
+			Assert.AreEqual(1, processed, "An input that failed must not keep the output name from the real image.");
+			Assert.IsTrue(File.Exists(Path.Join(output, "logo.png")));
+		}
+		finally
+		{
+			Directory.Delete(root, recursive: true);
+		}
+	}
+
+	[TestMethod]
 	public async Task ProcessAsyncRefusesNegativePaddingAndWritesNothing()
 	{
 		string root = CreateTempDirectory();
@@ -245,6 +270,41 @@ public class ImageServiceTests
 
 		Assert.IsFalse(result.Successful);
 		Assert.AreEqual("--padding must be zero or greater", result.Message);
+	}
+
+	[TestMethod]
+	[DataRow(16)]
+	[DataRow(12)]
+	[DataRow(17)]
+	public async Task ProcessAsyncPadsContentNoLargerThanTwicePaddingAndFinishesTheBatch(int contentSize)
+	{
+		string root = CreateTempDirectory();
+		try
+		{
+			string input = Path.Join(root, "in");
+			string output = Path.Join(root, "out");
+			Directory.CreateDirectory(input);
+			SavePng(Path.Join(input, "a-small.png"), width: 20, height: 20, new PixelBounds(0, 0, contentSize, contentSize));
+			SavePng(Path.Join(input, "b-normal.png"), width: 40, height: 40, new PixelBounds(0, 0, 40, 40));
+
+			int processed = await ImageService.ProcessAsync(
+				AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(input),
+				AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(output),
+				size: 128,
+				padding: 8).ConfigureAwait(false);
+
+			Assert.AreEqual(2, processed, "Content no larger than twice the padding must still be written, and must not stop the batch.");
+			Assert.IsTrue(File.Exists(Path.Join(output, "b-normal.png")));
+			ImagePixels small = ImageDecoder.Load(Path.Join(output, "a-small.png"));
+			Assert.AreEqual(contentSize + 16, small.Width, "The padding is added around the content rather than carved out of it.");
+			Assert.AreEqual(contentSize + 16, small.Height);
+			Assert.AreEqual((byte)255, small.GetPixel(8, 8).A, "The content starts inside the padding.");
+			Assert.AreEqual((byte)0, small.GetPixel(7, 7).A, "The padding is transparent.");
+		}
+		finally
+		{
+			Directory.Delete(root, recursive: true);
+		}
 	}
 
 	[TestMethod]
@@ -324,6 +384,56 @@ public class ImageServiceTests
 
 			Assert.AreEqual(0, processed);
 			Assert.IsFalse(Directory.Exists(output), "The range checks run before the output directory is created.");
+		}
+		finally
+		{
+			Directory.Delete(root, recursive: true);
+		}
+	}
+
+	[TestMethod]
+	public async Task ProcessAsyncSkipsADanglingSymlinkAndFinishesTheBatch()
+	{
+		string root = CreateTempDirectory();
+		try
+		{
+			string input = Path.Join(root, "in");
+			string output = Path.Join(root, "out");
+			Directory.CreateDirectory(input);
+			SavePng(Path.Join(input, "a.png"), width: 10, height: 10, new PixelBounds(1, 1, 3, 3));
+			File.CreateSymbolicLink(Path.Join(input, "b-broken.png"), Path.Join(root, "missing", "x.png"));
+			SavePng(Path.Join(input, "c.png"), width: 10, height: 10, new PixelBounds(1, 1, 3, 3));
+
+			int processed = await ProcessAsync(input, output).ConfigureAwait(false);
+
+			Assert.AreEqual(2, processed);
+			Assert.IsTrue(File.Exists(Path.Join(output, "c.png")), "An input that cannot be read must not stop the rest of the batch.");
+		}
+		finally
+		{
+			Directory.Delete(root, recursive: true);
+		}
+	}
+
+	[TestMethod]
+	public async Task ProcessAsyncSkipsAnOutputItCannotWriteAndFinishesTheBatch()
+	{
+		string root = CreateTempDirectory();
+		try
+		{
+			string input = Path.Join(root, "in");
+			string output = Path.Join(root, "out");
+			Directory.CreateDirectory(input);
+			SavePng(Path.Join(input, "a.png"), width: 10, height: 10, new PixelBounds(1, 1, 3, 3));
+			SavePng(Path.Join(input, "b.png"), width: 10, height: 10, new PixelBounds(1, 1, 3, 3));
+
+			// A directory where a.png's output belongs makes the save fail.
+			Directory.CreateDirectory(Path.Join(output, "a.png"));
+
+			int processed = await ProcessAsync(input, output).ConfigureAwait(false);
+
+			Assert.AreEqual(1, processed);
+			Assert.IsTrue(File.Exists(Path.Join(output, "b.png")), "An output that cannot be written must not stop the rest of the batch.");
 		}
 		finally
 		{

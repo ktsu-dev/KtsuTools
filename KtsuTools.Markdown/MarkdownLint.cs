@@ -166,7 +166,11 @@ internal static partial class MarkdownLint
 
 	private static string FixHeadingSpacing(string content, Dictionary<string, JsonElement>? config)
 	{
-		if (!IsRuleEnabled(config, "MD018") && !IsRuleEnabled(config, "MD019"))
+		// MD018 adds the missing space after the hashes and MD019 collapses several into one, so each
+		// rule's config governs only its own half of the fix.
+		bool addMissingSpace = IsRuleEnabled(config, "MD018");
+		bool collapseSpaces = IsRuleEnabled(config, "MD019");
+		if (!addMissingSpace && !collapseSpaces)
 		{
 			return content;
 		}
@@ -177,17 +181,26 @@ internal static partial class MarkdownLint
 		{
 			if (!fenced[i])
 			{
-				lines[i] = NormalizeHeadingLine(lines[i]);
+				lines[i] = NormalizeHeadingLine(lines[i], addMissingSpace, collapseSpaces);
 			}
 		}
 
 		return string.Join(Environment.NewLine, lines);
 	}
 
-	private static string NormalizeHeadingLine(string line)
+	private static string NormalizeHeadingLine(string line, bool addMissingSpace, bool collapseSpaces)
 	{
 		string trimmed = line.TrimStart();
 		if (!trimmed.StartsWith('#'))
+		{
+			return line;
+		}
+
+		// CommonMark allows an ATX heading at most three spaces of indentation. A line indented
+		// further, or by a tab, is indented code (or a list item's continuation), where "#include"
+		// and "#!/bin/sh" must stay as written.
+		string leading = line[..(line.Length - trimmed.Length)];
+		if (leading.Length > 3 || leading.Contains('\t', StringComparison.Ordinal))
 		{
 			return line;
 		}
@@ -203,14 +216,16 @@ internal static partial class MarkdownLint
 			return line;
 		}
 
-		string rest = trimmed[hashCount..].TrimStart();
+		string afterHashes = trimmed[hashCount..];
+		string rest = afterHashes.TrimStart();
 		if (string.IsNullOrEmpty(rest))
 		{
 			return line;
 		}
 
-		string leading = line[..(line.Length - trimmed.Length)];
-		return $"{leading}{new string('#', hashCount)} {rest}";
+		int spaces = afterHashes.Length - rest.Length;
+		bool fix = spaces == 0 ? addMissingSpace : spaces > 1 && collapseSpaces;
+		return fix ? $"{leading}{new string('#', hashCount)} {rest}" : line;
 	}
 
 	private static string FixListMarkers(string content, Dictionary<string, JsonElement>? config)

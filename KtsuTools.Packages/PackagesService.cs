@@ -110,8 +110,7 @@ public class PackagesService
 
 		if (projectFiles.Count == 0)
 		{
-			AnsiConsole.MarkupLine("[yellow]No .csproj files found.[/]");
-			return 0;
+			return ReportNoProjects(fullPath);
 		}
 
 		AnsiConsole.MarkupLine($"[blue]Found {projectFiles.Count} project file(s).[/]");
@@ -133,7 +132,7 @@ public class PackagesService
 				foreach (string projectFile in projectFiles)
 				{
 					ct.ThrowIfCancellationRequested();
-					string relativePath = Path.GetRelativePath(fullPath, projectFile);
+					string relativePath = Path.GetRelativePath(ProjectFiles.BaseDirectory(fullPath), projectFile);
 					(int updated, int failed) = await UpdateProjectPackagesAsync(projectFile, relativePath, whatIf, includePrerelease, ct).ConfigureAwait(false);
 					updatedTotal += updated;
 					failedTotal += failed;
@@ -189,8 +188,7 @@ public class PackagesService
 
 		if (report.ProjectsScanned == 0)
 		{
-			AnsiConsole.MarkupLine("[yellow]No .csproj files found.[/]");
-			return Task.FromResult(0);
+			return Task.FromResult(ReportNoProjects(fullPath));
 		}
 
 		RenderUnusedReport(report, fullPath, showBuildTimeOnly);
@@ -275,21 +273,54 @@ public class PackagesService
 	}
 
 	private static string DisplayPath(string projectPath, string fullPath) =>
-		Directory.Exists(fullPath) ? Path.GetRelativePath(fullPath, projectPath) : Path.GetFileName(projectPath);
+		Path.GetRelativePath(ProjectFiles.BaseDirectory(fullPath), projectPath);
+
+	/// <summary>
+	/// Reports that <paramref name="fullPath"/> named no projects. A directory with none is a workspace
+	/// with nothing to do, so it succeeds; a file that names none, such as an empty solution or a file
+	/// that is neither a project nor a solution, is a mistyped <c>--path</c> and fails.
+	/// </summary>
+	private static int ReportNoProjects(string fullPath)
+	{
+		if (Directory.Exists(fullPath))
+		{
+			AnsiConsole.MarkupLine("[yellow]No .csproj files found.[/]");
+			return 0;
+		}
+
+		string reason = ProjectFiles.IsSolution(fullPath)
+			? "lists no .csproj project that exists on disk"
+			: "is not a .csproj project or a .sln/.slnx solution";
+		AnsiConsole.MarkupLine($"[red]Error: '{fullPath.EscapeMarkup()}' {reason}.[/]");
+		return 1;
+	}
 
 	/// <summary>
 	/// Migrates projects to Central Package Management.
 	/// </summary>
-	public async Task<int> MigrateToCpmAsync(AbsoluteDirectoryPath path, CancellationToken ct = default)
+	public Task<int> MigrateToCpmAsync(AbsoluteDirectoryPath path, CancellationToken ct = default)
+	{
+		Ensure.NotNull(path);
+		return MigrateToCpmInternalAsync(path.ToString(), ct);
+	}
+
+	/// <summary>
+	/// Migrates a single project, or the projects a <c>.sln</c>/<c>.slnx</c> lists, to Central Package
+	/// Management, writing <c>Directory.Packages.props</c> next to the file.
+	/// </summary>
+	public Task<int> MigrateToCpmAsync(AbsoluteFilePath path, CancellationToken ct = default)
+	{
+		Ensure.NotNull(path);
+		return MigrateToCpmInternalAsync(path.ToString(), ct);
+	}
+
+	private async Task<int> MigrateToCpmInternalAsync(string fullPath, CancellationToken ct)
 	{
 		_ = processService;
-		Ensure.NotNull(path);
 
-		string fullPath = path.ToString();
-
-		if (!Directory.Exists(fullPath))
+		if (!Directory.Exists(fullPath) && !File.Exists(fullPath))
 		{
-			AnsiConsole.MarkupLine($"[red]Error: Directory '{fullPath.EscapeMarkup()}' does not exist.[/]");
+			AnsiConsole.MarkupLine($"[red]Error: Path '{fullPath.EscapeMarkup()}' does not exist.[/]");
 			return 1;
 		}
 
@@ -297,11 +328,10 @@ public class PackagesService
 
 		if (projectFiles.Count == 0)
 		{
-			AnsiConsole.MarkupLine("[yellow]No .csproj files found.[/]");
-			return 0;
+			return ReportNoProjects(fullPath);
 		}
 
-		string propsPath = Path.Combine(fullPath, "Directory.Packages.props");
+		string propsPath = Path.Combine(ProjectFiles.BaseDirectory(fullPath), "Directory.Packages.props");
 
 		if (File.Exists(propsPath))
 		{
@@ -717,20 +747,7 @@ public class PackagesService
 		}
 	}
 
-	private static List<string> FindProjectFiles(string path)
-	{
-		if (File.Exists(path) && path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
-		{
-			return [path];
-		}
-
-		if (Directory.Exists(path))
-		{
-			return [.. Directory.GetFiles(path, "*.csproj", SearchOption.AllDirectories)];
-		}
-
-		return [];
-	}
+	private static List<string> FindProjectFiles(string path) => ProjectFiles.Find(path);
 
 	/// <summary>
 	/// Compares two versions by NuGet's SemVer rules, prerelease labels included. A version that is not

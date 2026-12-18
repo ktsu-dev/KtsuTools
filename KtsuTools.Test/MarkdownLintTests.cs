@@ -272,6 +272,53 @@ public class MarkdownLintTests
 	}
 
 	[TestMethod]
+	public void FormatMarkdownLeavesIndentedCodeUnchanged()
+	{
+		string input = Lines(
+			"Paragraph",
+			string.Empty,
+			"    #include <stdio.h>",
+			"    #!/bin/sh",
+			"    #region Foo",
+			"\t#pragma once",
+			"     ##  Indented five",
+			string.Empty,
+			"Text");
+
+		string result = MarkdownLint.FormatMarkdown(input, configPath: null);
+
+		Assert.AreEqual(input, result);
+	}
+
+	[TestMethod]
+	public void FormatMarkdownStillFixesAHeadingIndentedUpToThreeSpaces()
+	{
+		string result = MarkdownLint.FormatMarkdown(Lines("   ##Heading", " #  Title"), configPath: null);
+
+		Assert.AreEqual(Lines("   ## Heading", " # Title"), result);
+	}
+
+	[TestMethod]
+	public void FormatMarkdownLeavesAHashtagAloneWhenMd018IsDisabled()
+	{
+		string configPath = WriteConfig(".markdownlint.json", "{ \"MD018\": false }");
+
+		string result = MarkdownLint.FormatMarkdown(Lines("#tag", string.Empty, "##  Heading"), configPath);
+
+		Assert.AreEqual(Lines("#tag", string.Empty, "## Heading"), result);
+	}
+
+	[TestMethod]
+	public void FormatMarkdownLeavesMultipleSpacesAloneWhenMd019IsDisabled()
+	{
+		string configPath = WriteConfig(".markdownlint.json", "{ \"MD019\": false }");
+
+		string result = MarkdownLint.FormatMarkdown(Lines("##  Heading", string.Empty, "#Heading"), configPath);
+
+		Assert.AreEqual(Lines("##  Heading", string.Empty, "# Heading"), result);
+	}
+
+	[TestMethod]
 	public void FormatMarkdownHonoursAJsonConfigWithComments()
 	{
 		string configPath = WriteConfig(".markdownlint.json", """
