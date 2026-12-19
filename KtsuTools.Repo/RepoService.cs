@@ -14,6 +14,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Text.Json;
 using ktsu.Semantics.Paths;
+using KtsuTools.Core.Services;
 using KtsuTools.Core.Services.Git;
 using KtsuTools.Core.Services.Process;
 using KtsuTools.Core.Services.Settings;
@@ -1181,7 +1182,7 @@ public class RepoService(IGitService gitService, IProcessService processService,
 	/// <returns>The number of packages updated and the number of steps that failed.</returns>
 	private async Task<(int Updated, int Failed)> UpdateSolutionPackagesAsync(string slnDir, string slnName, bool includePrerelease, CancellationToken ct)
 	{
-		string[] projectFiles = Directory.GetFiles(slnDir, "*.csproj", SearchOption.AllDirectories);
+		string[] projectFiles = Directory.GetFiles(slnDir, "*.csproj", RecursiveScan.Options);
 		int updatedCount = 0;
 		int failedCount = 0;
 
@@ -1288,7 +1289,7 @@ public class RepoService(IGitService gitService, IProcessService processService,
 		try
 		{
 			// Match extensions exactly: on Windows '*.sln' also matches '.slnx', on Linux and macOS it does not.
-			List<string> allSlnFiles = [.. Directory.EnumerateFiles(directory, "*.sln*", SearchOption.AllDirectories)
+			List<string> allSlnFiles = [.. Directory.EnumerateFiles(directory, "*.sln*", RecursiveScan.Options)
 				.Where(IsSolutionFile)];
 
 			// A folder's .sln and .slnx usually list the same projects, so keep one per folder, preferring
