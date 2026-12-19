@@ -20,19 +20,19 @@ public class UnreadableDirectoryTests
 	[TestInitialize]
 	public void CreateWorkspace()
 	{
-		root = Path.Combine(Path.GetTempPath(), $"ktsu_unreadable_{Guid.NewGuid():N}");
-		Directory.CreateDirectory(Path.Combine(root, "RepoA"));
-		Directory.CreateDirectory(Path.Combine(root, "RepoB", "src"));
-		File.WriteAllText(Path.Combine(root, "RepoA", "RepoA.sln"), string.Empty);
-		File.WriteAllText(Path.Combine(root, "RepoA", "RepoA.csproj"), "<Project />");
-		File.WriteAllText(Path.Combine(root, "RepoA", "shared.txt"), "a");
-		File.WriteAllText(Path.Combine(root, "RepoB", "RepoB.sln"), string.Empty);
-		File.WriteAllText(Path.Combine(root, "RepoB", "src", "RepoB.csproj"), "<Project />");
-		File.WriteAllText(Path.Combine(root, "RepoB", "shared.txt"), "b");
+		root = Path.Join(Path.GetTempPath(), $"ktsu_unreadable_{Guid.NewGuid():N}");
+		Directory.CreateDirectory(Path.Join(root, "RepoA"));
+		Directory.CreateDirectory(Path.Join(root, "RepoB", "src"));
+		File.WriteAllText(Path.Join(root, "RepoA", "RepoA.sln"), string.Empty);
+		File.WriteAllText(Path.Join(root, "RepoA", "RepoA.csproj"), "<Project />");
+		File.WriteAllText(Path.Join(root, "RepoA", "shared.txt"), "a");
+		File.WriteAllText(Path.Join(root, "RepoB", "RepoB.sln"), string.Empty);
+		File.WriteAllText(Path.Join(root, "RepoB", "src", "RepoB.csproj"), "<Project />");
+		File.WriteAllText(Path.Join(root, "RepoB", "shared.txt"), "b");
 
-		string locked = Path.Combine(root, "RepoB", "docker", "pgdata");
+		string locked = Path.Join(root, "RepoB", "docker", "pgdata");
 		Directory.CreateDirectory(locked);
-		File.WriteAllText(Path.Combine(locked, "hidden.csproj"), "<Project />");
+		File.WriteAllText(Path.Join(locked, "hidden.csproj"), "<Project />");
 
 		if (OperatingSystem.IsWindows())
 		{
@@ -51,7 +51,7 @@ public class UnreadableDirectoryTests
 	[TestCleanup]
 	public void DeleteWorkspace()
 	{
-		string locked = Path.Combine(root, "RepoB", "docker", "pgdata");
+		string locked = Path.Join(root, "RepoB", "docker", "pgdata");
 		if (!OperatingSystem.IsWindows() && Directory.Exists(locked))
 		{
 			File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -69,7 +69,7 @@ public class UnreadableDirectoryTests
 		List<string> solutions = RepoService.DiscoverSolutionFiles(root);
 
 		CollectionAssert.AreEqual(
-			new[] { Path.Combine(root, "RepoA", "RepoA.sln"), Path.Combine(root, "RepoB", "RepoB.sln") },
+			new[] { Path.Join(root, "RepoA", "RepoA.sln"), Path.Join(root, "RepoB", "RepoB.sln") },
 			solutions.ToArray());
 	}
 
@@ -79,7 +79,7 @@ public class UnreadableDirectoryTests
 		List<string> projects = ProjectFiles.Find(root);
 
 		CollectionAssert.AreEquivalent(
-			new[] { Path.Combine(root, "RepoA", "RepoA.csproj"), Path.Combine(root, "RepoB", "src", "RepoB.csproj") },
+			new[] { Path.Join(root, "RepoA", "RepoA.csproj"), Path.Join(root, "RepoB", "src", "RepoB.csproj") },
 			projects.ToArray());
 	}
 
@@ -89,7 +89,7 @@ public class UnreadableDirectoryTests
 		IReadOnlyList<string> matches = SyncService.FindMatchingFiles([root], ["shared.txt"], []);
 
 		CollectionAssert.AreEquivalent(
-			new[] { Path.Combine(root, "RepoA", "shared.txt"), Path.Combine(root, "RepoB", "shared.txt") },
+			new[] { Path.Join(root, "RepoA", "shared.txt"), Path.Join(root, "RepoB", "shared.txt") },
 			matches.ToArray());
 	}
 
