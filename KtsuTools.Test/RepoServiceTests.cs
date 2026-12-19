@@ -34,12 +34,12 @@ public class RepoServiceTests
 	[TestMethod]
 	public async Task DiscoverRepositoriesAsyncListsEachRepoOnceThroughLinkedDirectories()
 	{
-		string root = Path.Combine(Path.GetTempPath(), $"ktsu_repo_{Guid.NewGuid():N}");
-		string repoA = Path.Combine(root, "A");
-		Directory.CreateDirectory(Path.Combine(repoA, ".git"));
-		Directory.CreateDirectory(Path.Combine(root, "tools"));
-		Directory.CreateSymbolicLink(Path.Combine(root, "tools", "loop"), "..");
-		Directory.CreateSymbolicLink(Path.Combine(root, "alias"), repoA);
+		string root = Path.Join(Path.GetTempPath(), $"ktsu_repo_{Guid.NewGuid():N}");
+		string repoA = Path.Join(root, "A");
+		Directory.CreateDirectory(Path.Join(repoA, ".git"));
+		Directory.CreateDirectory(Path.Join(root, "tools"));
+		Directory.CreateSymbolicLink(Path.Join(root, "tools", "loop"), "..");
+		Directory.CreateSymbolicLink(Path.Join(root, "alias"), repoA);
 		try
 		{
 			RepoService service = new(new Mock<IGitService>().Object, new Mock<IProcessService>().Object);
