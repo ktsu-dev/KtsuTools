@@ -32,6 +32,55 @@ public class RepoServiceTests
 	}
 
 	[TestMethod]
+	public async Task DiscoverRepositoriesAsyncListsEachRepoOnceThroughLinkedDirectories()
+	{
+		string root = Path.Join(Path.GetTempPath(), $"ktsu_repo_{Guid.NewGuid():N}");
+		string repoA = Path.Join(root, "A");
+		Directory.CreateDirectory(Path.Join(repoA, ".git"));
+		Directory.CreateDirectory(Path.Join(root, "tools"));
+		Directory.CreateSymbolicLink(Path.Join(root, "tools", "loop"), "..");
+		Directory.CreateSymbolicLink(Path.Join(root, "alias"), repoA);
+		try
+		{
+			RepoService service = new(new Mock<IGitService>().Object, new Mock<IProcessService>().Object);
+			AbsoluteDirectoryPath rootPath = AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(root);
+			IReadOnlyList<string> result = await service.DiscoverRepositoriesAsync(rootPath).ConfigureAwait(false);
+			CollectionAssert.AreEqual(
+				new[] { repoA },
+				result.ToArray(),
+				"A link back up the tree or onto a repo must not list that repo again.");
+		}
+		finally
+		{
+			Directory.Delete(root, recursive: true);
+		}
+	}
+
+	[TestMethod]
+	public void DiscoverSolutionFilesFindsEachSolutionOnceThroughLinkedDirectories()
+	{
+		string root = Path.Join(Path.GetTempPath(), $"ktsu_repo_{Guid.NewGuid():N}");
+		string solution = Path.Join(root, "A", "A.sln");
+		Directory.CreateDirectory(Path.Join(root, "A"));
+		File.WriteAllText(solution, string.Empty);
+		Directory.CreateDirectory(Path.Join(root, "tools"));
+		Directory.CreateSymbolicLink(Path.Join(root, "tools", "loop"), "..");
+		Directory.CreateSymbolicLink(Path.Join(root, "alias"), Path.Join(root, "A"));
+		try
+		{
+			List<string> solutions = RepoService.DiscoverSolutionFiles(root);
+			CollectionAssert.AreEqual(
+				new[] { solution },
+				solutions.ToArray(),
+				"A link back up the tree or onto a repo must neither loop nor hide the real solution.");
+		}
+		finally
+		{
+			Directory.Delete(root, recursive: true);
+		}
+	}
+
+	[TestMethod]
 	public async Task DiscoverRepositoriesAsyncFindsGitDirectories()
 	{
 		string root = Path.Combine(Path.GetTempPath(), $"ktsu_repo_{Guid.NewGuid():N}");
