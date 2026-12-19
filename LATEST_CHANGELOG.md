@@ -9,6 +9,8 @@ Changes since v1.11.7:
 - Claim an image's output name only once it is written [patch] (Claude)
 - Keep the heading fixer out of indented code and per-rule [patch] (Claude)
 - Read a solution's projects when packages verbs get a .sln or .slnx [patch] (Claude)
+- Drop a build-generated file committed by mistake (Claude)
+- Honour MD004 consistent and sublist styles in markdown lint [patch] (Claude)
 - Resolve and check the dedup path once, in DedupSettings (Claude)
 - Write codegen output to stdout verbatim instead of in a panel [patch] (Claude)
 - Exit 1 from dedup and markdown verbs when --path is missing or a file [patch] (Claude)
