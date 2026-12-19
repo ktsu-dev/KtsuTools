@@ -32,6 +32,31 @@ public class RepoServiceTests
 	}
 
 	[TestMethod]
+	public async Task DiscoverRepositoriesAsyncListsEachRepoOnceThroughLinkedDirectories()
+	{
+		string root = Path.Combine(Path.GetTempPath(), $"ktsu_repo_{Guid.NewGuid():N}");
+		string repoA = Path.Combine(root, "A");
+		Directory.CreateDirectory(Path.Combine(repoA, ".git"));
+		Directory.CreateDirectory(Path.Combine(root, "tools"));
+		Directory.CreateSymbolicLink(Path.Combine(root, "tools", "loop"), "..");
+		Directory.CreateSymbolicLink(Path.Combine(root, "alias"), repoA);
+		try
+		{
+			RepoService service = new(new Mock<IGitService>().Object, new Mock<IProcessService>().Object);
+			AbsoluteDirectoryPath rootPath = AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(root);
+			IReadOnlyList<string> result = await service.DiscoverRepositoriesAsync(rootPath).ConfigureAwait(false);
+			CollectionAssert.AreEqual(
+				new[] { repoA },
+				result.ToArray(),
+				"A link back up the tree or onto a repo must not list that repo again.");
+		}
+		finally
+		{
+			Directory.Delete(root, recursive: true);
+		}
+	}
+
+	[TestMethod]
 	public async Task DiscoverRepositoriesAsyncFindsGitDirectories()
 	{
 		string root = Path.Combine(Path.GetTempPath(), $"ktsu_repo_{Guid.NewGuid():N}");
