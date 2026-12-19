@@ -103,7 +103,7 @@ public class MarkdownLintTests
 
 		string result = MarkdownLint.FormatMarkdown(input, configPath: null);
 
-		Assert.AreEqual(Lines("```", "#include<stdio.h>", "```", "## Heading", "- item"), result);
+		Assert.AreEqual(Lines("```", "#include<stdio.h>", "```", "## Heading", "* item"), result);
 	}
 
 	[TestMethod]
@@ -182,9 +182,9 @@ public class MarkdownLintTests
 	[TestMethod]
 	public void FormatMarkdownStillNormalizesAnOrderedItemsBulletMarker()
 	{
-		string result = MarkdownLint.FormatMarkdown(Lines("1. first", "   * nested"), configPath: null);
+		string result = MarkdownLint.FormatMarkdown(Lines("- top", string.Empty, "Text", string.Empty, "1. first", "   * nested"), configPath: null);
 
-		Assert.AreEqual(Lines("1. first", "   - nested"), result);
+		Assert.AreEqual(Lines("- top", string.Empty, "Text", string.Empty, "1. first", "   - nested"), result);
 	}
 
 	[TestMethod]
@@ -209,6 +209,66 @@ public class MarkdownLintTests
 		string result = MarkdownLint.FormatMarkdown(Lines("- top", "   - nested", "     - deeper"), configPath: null);
 
 		Assert.AreEqual(Lines("- top", "  - nested", "    - deeper"), result);
+	}
+
+	[TestMethod]
+	[DataRow(null)]
+	[DataRow("{ \"MD004\": { \"style\": \"consistent\" } }")]
+	[DataRow("{ \"MD004\": true }")]
+	public void FormatMarkdownLeavesAConsistentAsteriskListUnchanged(string? config)
+	{
+		string input = Lines("* one", "* two", "  * nested");
+		string? configPath = config is null ? null : WriteConfig(".markdownlint.json", config);
+
+		string result = MarkdownLint.FormatMarkdown(input, configPath);
+
+		Assert.AreEqual(input, result);
+	}
+
+	[TestMethod]
+	[DataRow(null)]
+	[DataRow("{ \"MD004\": { \"style\": \"consistent\" } }")]
+	public void FormatMarkdownMakesBulletsMatchTheDocumentsFirstMarker(string? config)
+	{
+		string? configPath = config is null ? null : WriteConfig(".markdownlint.json", config);
+
+		string result = MarkdownLint.FormatMarkdown(Lines("+ one", "* two", "  - nested", string.Empty, "Text", string.Empty, "- three"), configPath);
+
+		Assert.AreEqual(Lines("+ one", "+ two", "  + nested", string.Empty, "Text", string.Empty, "+ three"), result);
+	}
+
+	[TestMethod]
+	public void FormatMarkdownLeavesAValidSublistDocumentUnchanged()
+	{
+		string configPath = WriteConfig(".markdownlint.json", "{ \"MD004\": { \"style\": \"sublist\" } }");
+		string input = Lines("* one", "  + nested", "    - deeper", "  + nested two", "* two");
+
+		string result = MarkdownLint.FormatMarkdown(input, configPath);
+
+		Assert.AreEqual(input, result);
+	}
+
+	[TestMethod]
+	public void FormatMarkdownAlternatesSublistMarkersByNestingLevel()
+	{
+		string configPath = WriteConfig(".markdownlint.json", "{ \"MD004\": { \"style\": \"sublist\" } }");
+
+		string result = MarkdownLint.FormatMarkdown(Lines("* one", "  * nested", "    * deeper", "  - nested two", "- two"), configPath);
+
+		Assert.AreEqual(Lines("* one", "  + nested", "    * deeper", "  + nested two", "* two"), result);
+	}
+
+	[TestMethod]
+	[DataRow("dash", '-')]
+	[DataRow("asterisk", '*')]
+	[DataRow("plus", '+')]
+	public void FormatMarkdownAppliesAFixedMarkerStyle(string style, char marker)
+	{
+		string configPath = WriteConfig(".markdownlint.json", $"{{ \"MD004\": {{ \"style\": \"{style}\" }} }}");
+
+		string result = MarkdownLint.FormatMarkdown(Lines("* one", "+ two", "  - nested"), configPath);
+
+		Assert.AreEqual(Lines($"{marker} one", $"{marker} two", $"  {marker} nested"), result);
 	}
 
 	[TestMethod]
@@ -314,8 +374,8 @@ public class MarkdownLintTests
 
 		string output = await ConsoleCapture.CaptureAsync(() =>
 		{
-			string result = MarkdownLint.FormatMarkdown(Lines("* item"), configPath);
-			Assert.AreEqual(Lines("- item"), result);
+			string result = MarkdownLint.FormatMarkdown(Lines("- one", "* two"), configPath);
+			Assert.AreEqual(Lines("- one", "- two"), result);
 			return Task.CompletedTask;
 		}).ConfigureAwait(false);
 
@@ -330,8 +390,8 @@ public class MarkdownLintTests
 
 		string output = await ConsoleCapture.CaptureAsync(() =>
 		{
-			string result = MarkdownLint.FormatMarkdown(Lines("* item"), configPath);
-			Assert.AreEqual(Lines("- item"), result);
+			string result = MarkdownLint.FormatMarkdown(Lines("- one", "* two"), configPath);
+			Assert.AreEqual(Lines("- one", "- two"), result);
 			return Task.CompletedTask;
 		}).ConfigureAwait(false);
 

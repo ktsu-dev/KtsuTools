@@ -9,7 +9,7 @@ using KtsuTools.Markdown;
 [TestClass]
 public class MarkdownServiceTests
 {
-	private const string Unlinted = "* item\n";
+	private const string Unlinted = "##item\n";
 
 	// Each of these sits where markdown lint and clean must not reach.
 	private static readonly string[] VendoredFiles =
@@ -77,7 +77,7 @@ public class MarkdownServiceTests
 				Assert.AreEqual(Unlinted, await File.ReadAllTextAsync(Path.Combine(root, relative)).ConfigureAwait(false), relative);
 			}
 
-			Assert.AreEqual("- item" + Environment.NewLine, await File.ReadAllTextAsync(Path.Combine(root, "README.md")).ConfigureAwait(false));
+			Assert.AreEqual("## item" + Environment.NewLine, await File.ReadAllTextAsync(Path.Combine(root, "README.md")).ConfigureAwait(false));
 		}
 		finally
 		{
