@@ -148,7 +148,7 @@ public class PackagesService
 		// what it was asked to and mustn't pass in CI as if it had.
 		if (failedCount > 0)
 		{
-			AnsiConsole.MarkupLine($"[red]{failedCount} package(s) could not be checked for updates.[/]");
+			AnsiConsole.MarkupLine($"[red]{failedCount} package(s) could not be checked or updated.[/]");
 			return 1;
 		}
 
@@ -444,9 +444,13 @@ public class PackagesService
 
 			AnsiConsole.MarkupLine($"  [blue]{relativePath.EscapeMarkup()}[/]: {packageName.EscapeMarkup()} [red]{currentVersion.EscapeMarkup()}[/] -> [green]{latestVersion.EscapeMarkup()}[/]");
 
-			if (!whatIf)
+			// Count the bump only once it is on disk: reporting an update the file doesn't hold would let
+			// an unattended run believe a version moved when it didn't.
+			if (!whatIf && !await UpdatePackageVersionInFileAsync(projectFile, packageName, latestVersion, ct).ConfigureAwait(false))
 			{
-				await UpdatePackageVersionInFileAsync(projectFile, packageName, latestVersion, ct).ConfigureAwait(false);
+				AnsiConsole.MarkupLine($"  [red]{relativePath.EscapeMarkup()}: {packageName.EscapeMarkup()} was not updated: its version could not be written[/]");
+				failedCount++;
+				continue;
 			}
 
 			updatedCount++;
@@ -487,34 +491,76 @@ public class PackagesService
 	/// <summary>
 	/// Sets <paramref name="newVersion"/> on every reference to <paramref name="packageName"/> whose
 	/// current version is a concrete, older version. Properties, ranges and floating versions are left
-	/// alone, and the XML declaration and line endings are written back as they were.
+	/// alone, and the XML declaration and line endings are written back as they were. The version is
+	/// changed where it is declared: the <c>Version</c> attribute or a <c>&lt;Version&gt;</c> child
+	/// element.
 	/// </summary>
-	internal static async Task UpdatePackageVersionInFileAsync(string projectFile, string packageName, string newVersion, CancellationToken ct)
+	/// <returns><see langword="true"/> when at least one reference was changed and the file was written.</returns>
+	internal static async Task<bool> UpdatePackageVersionInFileAsync(string projectFile, string packageName, string newVersion, CancellationToken ct)
 	{
 		try
 		{
 			(string content, Encoding encoding) = await ReadWithEncodingAsync(projectFile, ct).ConfigureAwait(false);
 			XDocument doc = XDocument.Parse(content, LoadOptions.PreserveWhitespace);
 			IEnumerable<XElement> packageRefs = ProjectXml.PackageReferences(doc);
+			bool changed = false;
 
 			foreach (XElement packageRef in packageRefs)
 			{
-				string? name = packageRef.Attribute("Include")?.Value;
-				string? currentVersion = packageRef.Attribute(VersionAttribute)?.Value;
-				if (string.Equals(name, packageName, StringComparison.OrdinalIgnoreCase) &&
-					currentVersion is not null &&
-					IsUpgrade(currentVersion, newVersion))
+				if (string.Equals(packageRef.Attribute("Include")?.Value, packageName, StringComparison.OrdinalIgnoreCase))
 				{
-					packageRef.SetAttributeValue(VersionAttribute, newVersion);
+					changed |= SetVersionIfUpgrade(packageRef, newVersion);
 				}
 			}
 
+			if (!changed)
+			{
+				return false;
+			}
+
 			await File.WriteAllTextAsync(projectFile, SerializeLikeOriginal(doc, content), encoding, ct).ConfigureAwait(false);
+			return true;
 		}
 		catch (Exception ex) when (ex is IOException or System.Xml.XmlException)
 		{
 			AnsiConsole.MarkupLine($"[red]Error updating {Path.GetFileName(projectFile).EscapeMarkup()}: {ex.Message.EscapeMarkup()}[/]");
+			return false;
 		}
+	}
+
+	/// <summary>
+	/// Sets <paramref name="newVersion"/> on one <c>PackageReference</c> when its declared version is
+	/// a concrete, older one, keeping any whitespace around a <c>&lt;Version&gt;</c> element's text.
+	/// </summary>
+	private static bool SetVersionIfUpgrade(XElement packageRef, string newVersion)
+	{
+		XAttribute? attribute = packageRef.Attribute(VersionAttribute);
+		if (attribute is not null)
+		{
+			if (!IsUpgrade(attribute.Value, newVersion))
+			{
+				return false;
+			}
+
+			attribute.Value = newVersion;
+			return true;
+		}
+
+		XElement? element = packageRef.Element(packageRef.Name.Namespace + VersionAttribute);
+		if (element is null)
+		{
+			return false;
+		}
+
+		string declared = element.Value;
+		string currentVersion = declared.Trim();
+		if (currentVersion.Length == 0 || !IsUpgrade(currentVersion, newVersion))
+		{
+			return false;
+		}
+
+		element.Value = declared.Replace(currentVersion, newVersion, StringComparison.Ordinal);
+		return true;
 	}
 
 	private async Task<VersionLookup> GetLatestVersionAsync(string packageName, bool includePrerelease, CancellationToken ct)
