@@ -1260,6 +1260,17 @@ public class RepoService(IGitService gitService, IProcessService processService,
 		IgnoreInaccessible = true,
 	};
 
+	/// <summary>
+	/// How the solution scan walks the workspace: every subdirectory except symlinks and junctions,
+	/// which would otherwise loop or list a solution again under another path.
+	/// </summary>
+	private static readonly EnumerationOptions SolutionScanOptions = new()
+	{
+		RecurseSubdirectories = true,
+		AttributesToSkip = FileAttributes.ReparsePoint,
+		MatchType = MatchType.Win32,
+	};
+
 	private static void DiscoverGitReposRecursive(string directory, ConcurrentBag<string> repos)
 	{
 		try
@@ -1298,7 +1309,7 @@ public class RepoService(IGitService gitService, IProcessService processService,
 		try
 		{
 			// Match extensions exactly: on Windows '*.sln' also matches '.slnx', on Linux and macOS it does not.
-			List<string> allSlnFiles = [.. Directory.EnumerateFiles(directory, "*.sln*", SearchOption.AllDirectories)
+			List<string> allSlnFiles = [.. Directory.EnumerateFiles(directory, "*.sln*", SolutionScanOptions)
 				.Where(IsSolutionFile)];
 
 			// A folder's .sln and .slnx usually list the same projects, so keep one per folder, preferring
