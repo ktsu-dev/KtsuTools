@@ -37,7 +37,7 @@ public static class ImageService
 		string inputDir = inputPath.ToString();
 		string outputDir = outputPath.ToString();
 
-		if (!ValidateArguments(inputDir, outputDir, size, padding))
+		if (!ValidateArguments(inputDir, outputDir, color, size, padding))
 		{
 			return 0;
 		}
@@ -78,12 +78,12 @@ public static class ImageService
 		return processedCount;
 	}
 
-	private static bool ValidateArguments(string inputPath, string outputPath, int size, int padding)
+	private static bool ValidateArguments(string inputPath, string outputPath, string color, int size, int padding)
 	{
-		string? rangeError = ValidateSizeAndPadding(size, padding);
-		if (rangeError is not null)
+		string? argumentError = ValidateColor(color) ?? ValidateSizeAndPadding(size, padding);
+		if (argumentError is not null)
 		{
-			AnsiConsole.MarkupLine($"[red]Error: {rangeError.EscapeMarkup()}[/]");
+			AnsiConsole.MarkupLine($"[red]Error: {argumentError.EscapeMarkup()}[/]");
 			return false;
 		}
 
@@ -100,6 +100,18 @@ public static class ImageService
 
 		return true;
 	}
+
+	/// <summary>
+	/// Checks that <c>--color</c> is a hex color <see cref="ParseHexColor"/> can read: <c>#RGB</c> or
+	/// <c>#RRGGBB</c>, with or without the <c>#</c>. Anything else, including a color name such as
+	/// <c>red</c> or an alpha form such as <c>#RRGGBBAA</c>, is refused before any file is touched.
+	/// </summary>
+	/// <param name="color">The requested <c>--color</c>.</param>
+	/// <returns>The message for an unreadable color, or <see langword="null"/> when it is valid.</returns>
+	public static string? ValidateColor(string? color) =>
+		TryParseHexColor(color, out _)
+			? null
+			: $"--color must be a hex color such as #FFF or #FFFFFF, not '{color}'";
 
 	/// <summary>
 	/// Checks the ranges of <c>--size</c> and <c>--padding</c> on their own, before any file is touched.
@@ -316,9 +328,20 @@ public static class ImageService
 		PngEncoder.Save(result, outputFilePath, new PngEncoderOptions { ClearTransparentPixels = true });
 	}
 
-	internal static Rgba32 ParseHexColor(string hex)
+	internal static Rgba32 ParseHexColor(string hex) =>
+		TryParseHexColor(hex, out Rgba32 color)
+			? color
+			: throw new ArgumentException($"Invalid hex color format: {hex}", nameof(hex));
+
+	internal static bool TryParseHexColor(string? hex, out Rgba32 color)
 	{
-		string normalized = hex.TrimStart('#');
+		color = default;
+		if (hex is null)
+		{
+			return false;
+		}
+
+		string normalized = hex.StartsWith('#') ? hex[1..] : hex;
 
 		if (normalized.Length == 3)
 		{
@@ -334,15 +357,15 @@ public static class ImageService
 			});
 		}
 
-		if (normalized.Length != 6)
+		if (normalized.Length != 6
+			|| !byte.TryParse(normalized.AsSpan(0, 2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out byte r)
+			|| !byte.TryParse(normalized.AsSpan(2, 2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out byte g)
+			|| !byte.TryParse(normalized.AsSpan(4, 2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out byte b))
 		{
-			throw new ArgumentException($"Invalid hex color format: {hex}", nameof(hex));
+			return false;
 		}
 
-		byte r = byte.Parse(normalized.AsSpan(0, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-		byte g = byte.Parse(normalized.AsSpan(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-		byte b = byte.Parse(normalized.AsSpan(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-
-		return new Rgba32(r, g, b, 255);
+		color = new Rgba32(r, g, b, 255);
+		return true;
 	}
 }
