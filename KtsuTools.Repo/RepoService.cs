@@ -1251,6 +1251,29 @@ public class RepoService(IGitService gitService, IProcessService processService,
 		}
 	}
 
+	/// <summary>
+	/// How the repository walk lists subdirectories. Symlinks and junctions are skipped, so a link
+	/// back up the tree cannot loop and a link onto a repository cannot list it a second time.
+	/// </summary>
+	private static readonly EnumerationOptions RepoWalkOptions = new()
+	{
+		AttributesToSkip = FileAttributes.ReparsePoint,
+		IgnoreInaccessible = true,
+	};
+
+	/// <summary>
+	/// How the solution scan walks the workspace: every subdirectory except symlinks and junctions,
+	/// which would otherwise loop or list a solution again under another path, and except directories
+	/// it cannot read, which would otherwise lose every sibling solution.
+	/// </summary>
+	private static readonly EnumerationOptions SolutionScanOptions = new()
+	{
+		RecurseSubdirectories = true,
+		IgnoreInaccessible = true,
+		AttributesToSkip = FileAttributes.ReparsePoint,
+		MatchType = MatchType.Win32,
+	};
+
 	private static void DiscoverGitReposRecursive(string directory, ConcurrentBag<string> repos)
 	{
 		try
@@ -1265,7 +1288,7 @@ public class RepoService(IGitService gitService, IProcessService processService,
 				return; // Don't recurse into git repos
 			}
 
-			foreach (string subDir in Directory.GetDirectories(directory))
+			foreach (string subDir in Directory.EnumerateDirectories(directory, "*", RepoWalkOptions))
 			{
 				DiscoverGitReposRecursive(subDir, repos);
 			}
@@ -1289,7 +1312,7 @@ public class RepoService(IGitService gitService, IProcessService processService,
 		try
 		{
 			// Match extensions exactly: on Windows '*.sln' also matches '.slnx', on Linux and macOS it does not.
-			List<string> allSlnFiles = [.. Directory.EnumerateFiles(directory, "*.sln*", RecursiveScan.Options)
+			List<string> allSlnFiles = [.. Directory.EnumerateFiles(directory, "*.sln*", SolutionScanOptions)
 				.Where(IsSolutionFile)];
 
 			// A folder's .sln and .slnx usually list the same projects, so keep one per folder, preferring

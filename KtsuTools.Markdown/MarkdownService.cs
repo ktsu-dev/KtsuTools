@@ -178,7 +178,11 @@ public class MarkdownService
 	/// </summary>
 	private static async Task<bool> ProcessFileForCleanAsync(string filePath, bool applyLinting, bool standardizeLineEndings, CancellationToken ct)
 	{
-		string originalContent = await File.ReadAllTextAsync(filePath, ct).ConfigureAwait(false);
+		if (await ReadOrWarnAsync(filePath, ct).ConfigureAwait(false) is not (string originalContent, System.Text.Encoding encoding))
+		{
+			return false;
+		}
+
 		string workingContent = originalContent;
 
 		// Only trim the end: leading white space can be content, such as an indented code block.
@@ -210,11 +214,27 @@ public class MarkdownService
 
 		if (originalContent != workingContent)
 		{
-			await File.WriteAllTextAsync(filePath, workingContent, ct).ConfigureAwait(false);
+			await MarkdownFileText.WriteAsync(filePath, workingContent, encoding, ct).ConfigureAwait(false);
 			return true;
 		}
 
 		return false;
+	}
+
+	/// <summary>
+	/// Reads a file with its encoding, or warns and returns <see langword="null"/> when it isn't valid
+	/// UTF-8 (or valid in the encoding its byte order mark names), so it is left as it is rather than
+	/// rewritten with U+FFFD in place of every byte that didn't decode.
+	/// </summary>
+	private static async Task<(string Text, System.Text.Encoding Encoding)?> ReadOrWarnAsync(string filePath, CancellationToken ct)
+	{
+		(string Text, System.Text.Encoding Encoding)? file = await MarkdownFileText.ReadAsync(filePath, ct).ConfigureAwait(false);
+		if (file is null)
+		{
+			AnsiConsole.MarkupLine($"  [yellow]Skipped (not valid UTF-8):[/] {filePath.EscapeMarkup()}");
+		}
+
+		return file;
 	}
 
 	/// <summary>
@@ -228,14 +248,17 @@ public class MarkdownService
 	/// </summary>
 	private static async Task<bool> LintFileAsync(string filePath, CancellationToken ct)
 	{
-		string originalContent = await File.ReadAllTextAsync(filePath, ct).ConfigureAwait(false);
+		if (await ReadOrWarnAsync(filePath, ct).ConfigureAwait(false) is not (string originalContent, System.Text.Encoding encoding))
+		{
+			return false;
+		}
 
 		string? configPath = MarkdownLint.FindNearestConfigPath(filePath);
 		string lintedContent = MarkdownLint.FormatMarkdown(originalContent, configPath);
 
 		if (originalContent != lintedContent)
 		{
-			await File.WriteAllTextAsync(filePath, lintedContent, ct).ConfigureAwait(false);
+			await MarkdownFileText.WriteAsync(filePath, lintedContent, encoding, ct).ConfigureAwait(false);
 			return true;
 		}
 

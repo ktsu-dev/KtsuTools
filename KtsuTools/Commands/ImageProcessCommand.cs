@@ -39,10 +39,10 @@ public sealed class ImageProcessCommand : AsyncCommand<ImageProcessCommand.Setti
 
 		public override ValidationResult Validate()
 		{
-			string? rangeError = ImageService.ValidateSizeAndPadding(Size, Padding);
-			return rangeError is null
+			string? error = ImageService.ValidateColor(Color) ?? ImageService.ValidateSizeAndPadding(Size, Padding);
+			return error is null
 				? ValidationResult.Success()
-				: ValidationResult.Error(rangeError);
+				: ValidationResult.Error(error);
 		}
 	}
 
