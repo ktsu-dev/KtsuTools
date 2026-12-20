@@ -14,6 +14,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Text.Json;
 using ktsu.Semantics.Paths;
+using KtsuTools.Core.Services;
 using KtsuTools.Core.Services.Git;
 using KtsuTools.Core.Services.Process;
 using KtsuTools.Core.Services.Settings;
@@ -1181,7 +1182,7 @@ public class RepoService(IGitService gitService, IProcessService processService,
 	/// <returns>The number of packages updated and the number of steps that failed.</returns>
 	private async Task<(int Updated, int Failed)> UpdateSolutionPackagesAsync(string slnDir, string slnName, bool includePrerelease, CancellationToken ct)
 	{
-		string[] projectFiles = Directory.GetFiles(slnDir, "*.csproj", SearchOption.AllDirectories);
+		string[] projectFiles = Directory.GetFiles(slnDir, "*.csproj", RecursiveScan.Options);
 		int updatedCount = 0;
 		int failedCount = 0;
 
@@ -1262,11 +1263,13 @@ public class RepoService(IGitService gitService, IProcessService processService,
 
 	/// <summary>
 	/// How the solution scan walks the workspace: every subdirectory except symlinks and junctions,
-	/// which would otherwise loop or list a solution again under another path.
+	/// which would otherwise loop or list a solution again under another path, and except directories
+	/// it cannot read, which would otherwise lose every sibling solution.
 	/// </summary>
 	private static readonly EnumerationOptions SolutionScanOptions = new()
 	{
 		RecurseSubdirectories = true,
+		IgnoreInaccessible = true,
 		AttributesToSkip = FileAttributes.ReparsePoint,
 		MatchType = MatchType.Win32,
 	};

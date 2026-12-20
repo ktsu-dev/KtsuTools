@@ -5,6 +5,7 @@ namespace KtsuTools.Packages;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
+using KtsuTools.Core.Services;
 
 /// <summary>
 /// Resolves a <c>--path</c> given to a <c>packages</c> verb to the <c>.csproj</c> files it names.
@@ -31,7 +32,7 @@ internal static partial class ProjectFiles
 	{
 		if (Directory.Exists(path))
 		{
-			return [.. Directory.EnumerateFiles(path, "*.csproj", SearchOption.AllDirectories)];
+			return [.. Directory.EnumerateFiles(path, "*.csproj", RecursiveScan.Options)];
 		}
 
 		if (!File.Exists(path))

@@ -18,6 +18,7 @@ using ktsu.Extensions;
 using ktsu.GitIntegration;
 using ktsu.Semantics.Paths;
 
+using KtsuTools.Core.Services;
 using KtsuTools.Core.Services.GitHub;
 using KtsuTools.Core.Services.Process;
 
@@ -532,7 +533,7 @@ public class SyncService(IProcessService processService, IGitHubService? gitHubS
 		{
 			foreach (string pattern in patterns)
 			{
-				foreach (string file in Directory.EnumerateFiles(root, pattern, SearchOption.AllDirectories))
+				foreach (string file in Directory.EnumerateFiles(root, pattern, RecursiveScan.Options))
 				{
 					yield return (file, root);
 				}
