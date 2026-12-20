@@ -212,6 +212,38 @@ public class MarkdownLintTests
 	}
 
 	[TestMethod]
+	[DataRow("asterisk")]
+	[DataRow("plus")]
+	public void FormatMarkdownLeavesYamlFrontMatterUnchanged(string style)
+	{
+		string configPath = WriteConfig(".markdownlint.json", $"{{ \"MD004\": {{ \"style\": \"{style}\" }} }}");
+		string frontMatter = Lines("---", "title: Notes", "#comment: kept", "tags:", "  - alpha", "  - beta", string.Empty, string.Empty, "summary: ends with spaces   ", "---");
+
+		string result = MarkdownLint.FormatMarkdown(frontMatter + Lines("# Notes", string.Empty, "- item"), configPath);
+
+		char marker = style == "plus" ? '+' : '*';
+		Assert.AreEqual(frontMatter + Lines("# Notes", string.Empty, $"{marker} item"), result);
+	}
+
+	[TestMethod]
+	public void FormatMarkdownLeavesTomlFrontMatterUnchanged()
+	{
+		string frontMatter = Lines("+++", "title = \"Notes\"", "#comment = true", string.Empty, string.Empty, "+++");
+
+		string result = MarkdownLint.FormatMarkdown(frontMatter + Lines("#Notes"), configPath: null);
+
+		Assert.AreEqual(frontMatter + Lines("# Notes"), result);
+	}
+
+	[TestMethod]
+	public void FormatMarkdownTreatsAnUnclosedLeadingRuleAsMarkdown()
+	{
+		string result = MarkdownLint.FormatMarkdown(Lines("---", string.Empty, string.Empty, "#Heading", "* item"), configPath: null);
+
+		Assert.AreEqual(Lines("---", string.Empty, "# Heading", "* item"), result);
+	}
+
+	[TestMethod]
 	[DataRow(null)]
 	[DataRow("{ \"MD004\": { \"style\": \"consistent\" } }")]
 	[DataRow("{ \"MD004\": true }")]
