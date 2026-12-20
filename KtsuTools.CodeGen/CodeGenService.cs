@@ -6,12 +6,13 @@ using System.Runtime.CompilerServices;
 
 namespace KtsuTools.CodeGen;
 
-using System.Collections.ObjectModel;
-
+using ktsu.Coder;
 using ktsu.Coder.Ast;
 using ktsu.Coder.Languages;
 using ktsu.Coder.Serialization;
 using ktsu.Semantics.Paths;
+
+using Microsoft.Extensions.DependencyInjection;
 
 using Spectre.Console;
 
@@ -29,21 +30,19 @@ using Spectre.Console;
 public class CodeGenService
 {
 	/// <summary>
-	/// The generators, by the name a caller asks for them under.
+	/// Every generator ktsu.Coder registers, found by the language id a caller asks for.
 	/// </summary>
-	private static readonly ReadOnlyDictionary<string, ILanguageGenerator> Generators =
-		new(new Dictionary<string, ILanguageGenerator>(StringComparer.OrdinalIgnoreCase)
-		{
-			["csharp"] = new CSharpGenerator(),
-			["cpp"] = new CppGenerator(),
-			["javascript"] = new JavaScriptGenerator(),
-			["python"] = new PythonGenerator(),
-		});
+	/// <remarks>
+	/// The generators come from Coder's own registration rather than a list kept here, so a language
+	/// Coder adds is offered without a change to this command. A hand-kept list offered four of
+	/// Coder's seven languages long after C, Rust and Go shipped.
+	/// </remarks>
+	private static readonly ILanguageGeneratorResolver Resolver = CreateResolver();
 
 	/// <summary>
 	/// Gets the languages this command can generate.
 	/// </summary>
-	public static IEnumerable<string> Languages => Generators.Keys;
+	public static IEnumerable<string> Languages => Resolver.Generators.Select(generator => generator.LanguageId);
 
 	/// <summary>
 	/// Generates code from a YAML AST definition file.
@@ -73,10 +72,10 @@ public class CodeGenService
 			return 1;
 		}
 
-		if (!Generators.TryGetValue(language, out ILanguageGenerator? generator))
+		if (!Resolver.TryGetByLanguageId(language, out ILanguageGenerator? generator))
 		{
 			AnsiConsole.MarkupLine($"[red]Error: Unknown language '{language.EscapeMarkup()}'.[/]");
-			AnsiConsole.MarkupLine($"[blue]Supported languages: {string.Join(", ", Generators.Keys)}[/]");
+			AnsiConsole.MarkupLine($"[blue]Supported languages: {string.Join(", ", Languages).EscapeMarkup()}[/]");
 			return 1;
 		}
 
@@ -132,6 +131,16 @@ public class CodeGenService
 
 		AnsiConsole.MarkupLine($"[green]Generated code written to: {outputPath.EscapeMarkup()}[/]");
 		return 0;
+	}
+
+	/// <summary>
+	/// Builds the resolver Coder registers over every generator it ships.
+	/// </summary>
+	/// <returns>The resolver.</returns>
+	private static ILanguageGeneratorResolver CreateResolver()
+	{
+		using ServiceProvider provider = new ServiceCollection().AddLanguageGenerators().BuildServiceProvider();
+		return provider.GetRequiredService<ILanguageGeneratorResolver>();
 	}
 
 	/// <summary>
