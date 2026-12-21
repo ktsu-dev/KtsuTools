@@ -287,7 +287,32 @@ public class MarkdownLintTests
 
 		string result = MarkdownLint.FormatMarkdown(Lines("* one", "  * nested", "    * deeper", "  - nested two", "- two"), configPath);
 
-		Assert.AreEqual(Lines("* one", "  + nested", "    * deeper", "  + nested two", "* two"), result);
+		Assert.AreEqual(Lines("* one", "  - nested", "    * deeper", "  - nested two", "* two"), result);
+	}
+
+	[TestMethod]
+	public void FormatMarkdownLeavesASublistUnderAnOrderedItemUnchangedWhenItDiffersFromItsParentLevel()
+	{
+		// markdownlint counts the ordered item as a nesting level, so "- a" is at level 1 and only
+		// has to differ from level 0's "*".
+		string configPath = WriteConfig(".markdownlint.json", "{ \"MD004\": { \"style\": \"sublist\" } }");
+		string input = Lines("* x", string.Empty, "1. one", "   - a");
+
+		string result = MarkdownLint.FormatMarkdown(input, configPath);
+
+		Assert.AreEqual(input, result);
+	}
+
+	[TestMethod]
+	public void FormatMarkdownCountsAnOrderedItemAsASublistNestingLevel()
+	{
+		// "- a" sits at level 1 under "1. one" and repeats level 0's "-", so it moves on to "+",
+		// the marker markdownlint's own fix picks.
+		string configPath = WriteConfig(".markdownlint.json", "{ \"MD004\": { \"style\": \"sublist\" } }");
+
+		string result = MarkdownLint.FormatMarkdown(Lines("- x", string.Empty, "1. one", "   - a"), configPath);
+
+		Assert.AreEqual(Lines("- x", string.Empty, "1. one", "   + a"), result);
 	}
 
 	[TestMethod]
