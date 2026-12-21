@@ -316,6 +316,19 @@ public class MarkdownLintTests
 	}
 
 	[TestMethod]
+	[DataRow('-', '+')]
+	[DataRow('+', '*')]
+	[DataRow('*', '-')]
+	public void FormatMarkdownMovesARepeatedSublistMarkerOnAsMarkdownlintDoes(char parent, char expected)
+	{
+		string configPath = WriteConfig(".markdownlint.json", "{ \"MD004\": { \"style\": \"sublist\" } }");
+
+		string result = MarkdownLint.FormatMarkdown(Lines($"{parent} one", $"  {parent} nested"), configPath);
+
+		Assert.AreEqual(Lines($"{parent} one", $"  {expected} nested"), result);
+	}
+
+	[TestMethod]
 	[DataRow("dash", '-')]
 	[DataRow("asterisk", '*')]
 	[DataRow("plus", '+')]
