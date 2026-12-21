@@ -18,7 +18,7 @@
     <!-- Image Processing -->
     <PackageVersion Include="ktsu.Imaging" Version="4.0.0" />
     <!-- Serialization -->
-    <PackageVersion Include="YamlDotNet" Version="18.1.1" />
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <!-- Hardware Monitoring -->
     <PackageVersion Include="LibreHardwareMonitorLib" Version="0.9.6" />
     <!-- Utilities -->
