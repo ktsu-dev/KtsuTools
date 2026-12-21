@@ -233,8 +233,19 @@ public class SyncService(IProcessService processService, IGitHubService? gitHubS
 			failedPullRequests = await OpenPullRequestsAsync(push.Pushed, branchName, branchSwitches, syncedFiles, ct).ConfigureAwait(false);
 		}
 
+		// A repository whose sync commit sits beside someone else's unpushed commit is never offered
+		// for pushing, by design. Saying nothing about it left the commit stranded, possibly on a
+		// branch the user has just been switched off, while the run reported success.
+		ReportHeldBack(push.HeldBack);
+
 		// Unattended runs (--auto-push, saved configs) rely on the exit code, so a push or pull
-		// request that failed must not be reported as success after the commits were made.
+		// request that failed, or a commit --auto-push left local, must not be reported as success
+		// after the commits were made.
+		if (autoPush && push.HeldBack.Count > 0)
+		{
+			return 1;
+		}
+
 		if (push.Failed.Count > 0 || failedPullRequests > 0)
 		{
 			AnsiConsole.WriteLine();
@@ -259,14 +270,74 @@ public class SyncService(IProcessService processService, IGitHubService? gitHubS
 	}
 
 	/// <summary>
+	/// A repository holding a commit the sync made that it did not push, because commits by other
+	/// authors are unpushed beside it.
+	/// </summary>
+	/// <param name="RepoRoot">The repository's working directory.</param>
+	/// <param name="OtherAuthors">The other authors of its unpushed commits, without duplicates.</param>
+	internal sealed record HeldBackRepo(string RepoRoot, IReadOnlyList<string> OtherAuthors);
+
+	/// <summary>
+	/// Decides whether a repository's unpushed commits may be pushed without asking, which is when
+	/// the sync wrote every one of them, and records it in <paramref name="heldBack"/> when the sync
+	/// wrote some of them but not all.
+	/// </summary>
+	/// <param name="repoRoot">The repository's working directory.</param>
+	/// <param name="authors">The author of each unpushed commit.</param>
+	/// <param name="heldBack">Receives the repository when it holds a sync commit it cannot push, if given.</param>
+	/// <returns>Whether the repository can be pushed.</returns>
+	internal static bool ClassifyUnpushedAuthors(string repoRoot, IReadOnlyList<string> authors, ICollection<HeldBackRepo>? heldBack)
+	{
+		Ensure.NotNull(authors);
+
+		if (authors.Count == 0 || !authors.Contains(SyncGit.CommitAuthorName, StringComparer.Ordinal))
+		{
+			// The sync made no commit here, so there is nothing of its own to push or to report.
+			return false;
+		}
+
+		List<string> others = [.. authors.Where(author => author != SyncGit.CommitAuthorName).Distinct(StringComparer.Ordinal)];
+		if (others.Count == 0)
+		{
+			return true;
+		}
+
+		heldBack?.Add(new HeldBackRepo(repoRoot, others));
+		return false;
+	}
+
+	/// <summary>
+	/// Lists the repositories whose sync commits were left unpushed, and why.
+	/// </summary>
+	/// <param name="heldBack">The repositories held back.</param>
+	internal static void ReportHeldBack(IReadOnlyCollection<HeldBackRepo> heldBack)
+	{
+		Ensure.NotNull(heldBack);
+
+		if (heldBack.Count == 0)
+		{
+			return;
+		}
+
+		AnsiConsole.WriteLine();
+		AnsiConsole.MarkupLine($"[yellow]Did not push {heldBack.Count} repo(s) holding a KtsuTools commit; it is still local:[/]");
+		foreach (HeldBackRepo repo in heldBack)
+		{
+			string authors = string.Join(", ", repo.OtherAuthors);
+			AnsiConsole.MarkupLine($"  [yellow]{repo.RepoRoot.EscapeMarkup()}[/] has unpushed commits not authored by {SyncGit.CommitAuthorName} ({authors.EscapeMarkup()})");
+		}
+	}
+
+	/// <summary>
 	/// The repositories a push phase pushed, and those it tried to push and could not.
 	/// </summary>
 	/// <param name="Pushed">Working directories of the repositories that were pushed.</param>
 	/// <param name="Failed">Working directories of the repositories whose pull or push failed.</param>
-	internal sealed record PushResult(IReadOnlyList<string> Pushed, IReadOnlyList<string> Failed)
+	/// <param name="HeldBack">The repositories holding a sync commit that were not offered for pushing, because other authors' commits are unpushed beside it.</param>
+	internal sealed record PushResult(IReadOnlyList<string> Pushed, IReadOnlyList<string> Failed, IReadOnlyList<HeldBackRepo> HeldBack)
 	{
 		/// <summary>Gets the result of a push phase that pushed nothing.</summary>
-		public static PushResult None { get; } = new([], []);
+		public static PushResult None { get; } = new([], [], []);
 	}
 
 	/// <summary>
@@ -945,15 +1016,17 @@ public class SyncService(IProcessService processService, IGitHubService? gitHubS
 		IReadOnlyList<BranchSwitch> branchSwitches,
 		CancellationToken ct)
 	{
+		List<HeldBackRepo> heldBack = [];
+
 		// A branch sync just created has no upstream, so AheadBy is zero and the tracking-based
 		// check would never find anything to push; the recorded base tip answers it instead.
 		Collection<string> pushDirectories = string.IsNullOrEmpty(branchName)
-			? await SyncGit.FindPushableDirectoriesAsync(commitDirectories).ConfigureAwait(false)
-			: await FindPushableBranchDirectoriesAsync(branchSwitches).ConfigureAwait(false);
+			? await SyncGit.FindPushableDirectoriesAsync(commitDirectories, heldBack).ConfigureAwait(false)
+			: await FindPushableBranchDirectoriesAsync(branchSwitches, heldBack).ConfigureAwait(false);
 
 		if (pushDirectories.Count == 0)
 		{
-			return PushResult.None;
+			return new PushResult([], [], heldBack);
 		}
 
 		AnsiConsole.WriteLine();
@@ -970,7 +1043,7 @@ public class SyncService(IProcessService processService, IGitHubService? gitHubS
 
 		if (!confirmed)
 		{
-			return PushResult.None;
+			return new PushResult([], [], heldBack);
 		}
 
 		AnsiConsole.WriteLine();
@@ -989,10 +1062,12 @@ public class SyncService(IProcessService processService, IGitHubService? gitHubS
 			}
 		}
 
-		return new PushResult(pushed, failed);
+		return new PushResult(pushed, failed, heldBack);
 	}
 
-	internal static async Task<Collection<string>> FindPushableBranchDirectoriesAsync(IReadOnlyList<BranchSwitch> branchSwitches)
+	internal static async Task<Collection<string>> FindPushableBranchDirectoriesAsync(
+		IReadOnlyList<BranchSwitch> branchSwitches,
+		ICollection<HeldBackRepo>? heldBack = null)
 	{
 		Ensure.NotNull(branchSwitches);
 
@@ -1003,7 +1078,7 @@ public class SyncService(IProcessService processService, IGitHubService? gitHubS
 			IReadOnlyList<string> authors =
 				await SyncGit.CommitAuthorsSinceBaseAsync(branchSwitch.RepoRoot, branchSwitch.OriginalTipSha).ConfigureAwait(false);
 
-			if (authors.Count > 0 && authors.All(author => author == SyncGit.CommitAuthorName))
+			if (ClassifyUnpushedAuthors(branchSwitch.RepoRoot, authors, heldBack))
 			{
 				pushDirectories.Add(branchSwitch.RepoRoot);
 				AnsiConsole.MarkupLine($"[cyan]{branchSwitch.RepoRoot.EscapeMarkup()}[/] can be pushed automatically");

@@ -383,8 +383,14 @@ internal static class SyncGit
 	/// the sync, which are the ones safe to push without asking.
 	/// </summary>
 	/// <param name="commitDirectories">Directories holding the copied files.</param>
+	/// <param name="heldBack">
+	/// When given, receives each repository that holds a sync commit but is not pushable because
+	/// another author's commit is unpushed beside it, so the caller can say so (ktsu-dev/KtsuTools#418).
+	/// </param>
 	/// <returns>The repository working directories that can be pushed.</returns>
-	internal static async Task<Collection<string>> FindPushableDirectoriesAsync(HashSet<string> commitDirectories)
+	internal static async Task<Collection<string>> FindPushableDirectoriesAsync(
+		HashSet<string> commitDirectories,
+		ICollection<SyncService.HeldBackRepo>? heldBack = null)
 	{
 		Ensure.NotNull(commitDirectories);
 
@@ -405,10 +411,13 @@ internal static class SyncGit
 			GitResult<IReadOnlyList<GitCommit>> commits =
 				await repo.Log().Take(aheadBy).TryExecuteAsync().ConfigureAwait(false);
 
-			bool canPush = commits is { Success: true, Value: not null }
-				&& commits.Value.All(commit => commit.Author.Name?.ToString() == CommitAuthorName);
+			if (commits is not { Success: true, Value: not null })
+			{
+				continue;
+			}
 
-			if (canPush)
+			IReadOnlyList<string> authors = [.. commits.Value.Select(commit => commit.Author.Name?.ToString() ?? string.Empty)];
+			if (SyncService.ClassifyUnpushedAuthors(repoRoot, authors, heldBack))
 			{
 				pushDirectories.Add(repoRoot);
 				AnsiConsole.MarkupLine($"[cyan]{repoRoot.EscapeMarkup()}[/] can be pushed automatically");
