@@ -55,7 +55,7 @@ public class MemFragService
 			AnsiConsole.Write(table);
 
 			AnsiConsole.WriteLine();
-			RenderFragmentationAnalysis(process);
+			RenderFragmentationAnalysis();
 		}
 		catch (InvalidOperationException)
 		{
@@ -280,43 +280,18 @@ public class MemFragService
 			process.HandleCount.ToString(CultureInfo.InvariantCulture),
 			DimDash);
 
-		double fragmentationIndex = CalculateFragmentationIndex(process);
-		string fragColor = fragmentationIndex switch
-		{
-			< 0.3 => "green",
-			< 0.6 => "yellow",
-			_ => "red",
-		};
-
-		table.AddEmptyRow();
-		table.AddRow(
-			"[bold]Fragmentation Index[/]",
-			$"[{fragColor}]{fragmentationIndex:P1}[/]",
-			DimDash);
-
-		double efficiency = process.VirtualMemorySize64 > 0
-			? (double)process.WorkingSet64 / process.VirtualMemorySize64
-			: 0;
-		string effColor = efficiency switch
-		{
-			> 0.5 => "green",
-			> 0.2 => "yellow",
-			_ => "red",
-		};
-
-		table.AddRow(
-			"[bold]Memory Efficiency[/]",
-			$"[{effColor}]{efficiency:P1}[/]",
-			DimDash);
-
 		return table;
 	}
 
-	private static void RenderFragmentationAnalysis(Process process)
+	/// <summary>
+	/// Explains what the counters can and cannot say. Fragmentation used to be derived from
+	/// Private / Virtual, but on a 64-bit OS most of Virtual is address space reserved and never
+	/// committed (the .NET GC alone reserves tens of GB), so that ratio called every process
+	/// "Critical fragmentation". These counters carry no fragmentation measure, so none is reported.
+	/// </summary>
+	private static void RenderFragmentationAnalysis()
 	{
-		double fragmentationIndex = CalculateFragmentationIndex(process);
-
-		Panel panel = new(new Markup(GetFragmentationDescription(fragmentationIndex)))
+		Panel panel = new(new Markup(AnalysisNote))
 		{
 			Header = new PanelHeader("[bold]Analysis[/]"),
 			Border = BoxBorder.Rounded,
@@ -325,25 +300,10 @@ public class MemFragService
 		AnsiConsole.Write(panel);
 	}
 
-	private static double CalculateFragmentationIndex(Process process)
-	{
-		if (process.VirtualMemorySize64 == 0)
-		{
-			return 0;
-		}
-
-		double ratio = 1.0 - ((double)process.PrivateMemorySize64 / process.VirtualMemorySize64);
-		return Math.Clamp(ratio, 0, 1);
-	}
-
-	private static string GetFragmentationDescription(double index) =>
-		index switch
-		{
-			< 0.3 => "[green]Low fragmentation.[/] Memory usage is efficient with minimal wasted address space.",
-			< 0.6 => "[yellow]Moderate fragmentation.[/] Some virtual address space is unused. Consider monitoring for growth.",
-			< 0.8 => "[red]High fragmentation.[/] Significant virtual address space waste detected. May indicate memory leaks or allocation patterns that fragment the address space.",
-			_ => "[red bold]Critical fragmentation.[/] Virtual address space is severely fragmented. This process may experience allocation failures or performance degradation.",
-		};
+	internal const string AnalysisNote =
+		"[dim]Virtual Memory counts address space the process has reserved, most of which is never committed: " +
+		"on a 64-bit OS the .NET GC alone reserves tens of GB. A large Virtual figure next to a small Private one " +
+		"is normal and is not a sign of fragmentation. These counters cannot measure fragmentation, so no verdict is given.[/]";
 
 	private static string FormatBytes(long bytes)
 	{
