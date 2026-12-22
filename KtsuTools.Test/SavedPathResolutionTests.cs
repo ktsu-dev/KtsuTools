@@ -28,7 +28,7 @@ public sealed class SavedPathResolutionTests
 	[TestInitialize]
 	public void EnterSaveDirectory()
 	{
-		createdDirectory = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "ktsu-saved-path-" + Guid.NewGuid().ToString("N")));
+		createdDirectory = Path.GetFullPath(Path.Join(Path.GetTempPath(), "ktsu-saved-path-" + Guid.NewGuid().ToString("N")));
 		Directory.CreateDirectory(createdDirectory);
 		originalDirectory = Environment.CurrentDirectory;
 		Environment.CurrentDirectory = createdDirectory;
