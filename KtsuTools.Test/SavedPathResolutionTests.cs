@@ -22,22 +22,27 @@ using Spectre.Console.Cli;
 public sealed class SavedPathResolutionTests
 {
 	private string savedFrom = string.Empty;
+	private string createdDirectory = string.Empty;
 	private string originalDirectory = string.Empty;
 
 	[TestInitialize]
 	public void EnterSaveDirectory()
 	{
-		savedFrom = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "ktsu-saved-path-" + Guid.NewGuid().ToString("N")));
-		Directory.CreateDirectory(savedFrom);
+		createdDirectory = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "ktsu-saved-path-" + Guid.NewGuid().ToString("N")));
+		Directory.CreateDirectory(createdDirectory);
 		originalDirectory = Environment.CurrentDirectory;
-		Environment.CurrentDirectory = savedFrom;
+		Environment.CurrentDirectory = createdDirectory;
+
+		// Read back rather than reused: on macOS the temp folder sits behind the /var -> /private/var
+		// symlink, and the current directory reports the resolved form that a relative path resolves to.
+		savedFrom = Environment.CurrentDirectory;
 	}
 
 	[TestCleanup]
 	public void LeaveSaveDirectory()
 	{
 		Environment.CurrentDirectory = originalDirectory;
-		Directory.Delete(savedFrom, recursive: true);
+		Directory.Delete(createdDirectory, recursive: true);
 	}
 
 	private static CommandContext Context(string name) => new([], new NoRemainingArguments(), name, data: null);
