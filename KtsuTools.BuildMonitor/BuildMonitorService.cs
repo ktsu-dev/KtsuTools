@@ -17,6 +17,7 @@ using System.Threading.Tasks;
 using Humanizer;
 using ktsu.IntervalAction;
 using KtsuTools.Core.Services.GitHub;
+using KtsuTools.Core.UI;
 using Octokit;
 using Spectre.Console;
 using Spectre.Console.Rendering;
@@ -60,14 +61,7 @@ public class BuildMonitorService(IGitHubService gitHubService)
 					}
 				}
 
-				Tick();
-
-				IntervalAction ticker = IntervalAction.Start(new IntervalActionOptions
-				{
-					ActionInterval = interval,
-					PollingInterval = interval,
-					Action = Tick,
-				});
+				IntervalAction ticker = DashboardTicker.Start(Tick, interval);
 
 				try
 				{

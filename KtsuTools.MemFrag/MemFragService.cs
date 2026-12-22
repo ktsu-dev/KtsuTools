@@ -17,6 +17,7 @@ using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using ktsu.IntervalAction;
+using KtsuTools.Core.UI;
 using Spectre.Console;
 using Spectre.Console.Rendering;
 
@@ -167,14 +168,7 @@ public class MemFragService
 					}
 				}
 
-				Tick();
-
-				IntervalAction ticker = IntervalAction.Start(new IntervalActionOptions
-				{
-					ActionInterval = interval,
-					PollingInterval = interval,
-					Action = Tick,
-				});
+				IntervalAction ticker = DashboardTicker.Start(Tick, interval);
 
 				try
 				{

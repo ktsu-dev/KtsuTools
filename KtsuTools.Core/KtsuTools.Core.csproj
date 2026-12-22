@@ -18,6 +18,7 @@
     <PackageReference Include="ktsu.AppDataStorage" />
     <PackageReference Include="ktsu.CredentialCache" />
     <PackageReference Include="ktsu.Extensions" />
+    <PackageReference Include="ktsu.IntervalAction" />
     <PackageReference Include="ktsu.RunCommand" />
   </ItemGroup>
 </Project>
