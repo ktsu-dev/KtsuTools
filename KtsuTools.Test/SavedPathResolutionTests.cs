@@ -90,4 +90,66 @@ public sealed class SavedPathResolutionTests
 		Assert.IsTrue(Path.IsPathFullyQualified(saved.Path), saved.Path);
 		Assert.AreEqual(Normalize(savedFrom), Normalize(saved.Path));
 	}
+	private static (MergeCommand Command, MergeBatchService Batches, MergeHistoryService History, IDisposable Stores) BuildMerge()
+	{
+		MergeBatchSettings batchStore = new();
+		MergeHistorySettings historyStore = new();
+		Mock<ISettingsService> settings = new();
+		settings.Setup(s => s.LoadOrCreate<MergeBatchSettings>()).Returns(batchStore);
+		settings.Setup(s => s.LoadOrCreate<MergeHistorySettings>()).Returns(historyStore);
+		settings.Setup(s => s.SaveAsync(It.IsAny<MergeBatchSettings>())).Returns(Task.CompletedTask);
+		settings.Setup(s => s.SaveAsync(It.IsAny<MergeHistorySettings>())).Returns(Task.CompletedTask);
+		MergeBatchService batches = new(settings.Object);
+		MergeHistoryService history = new(settings.Object);
+		return (new MergeCommand(new MergeService(), batches, history), batches, history, new Stores(batchStore, historyStore));
+	}
+
+	private sealed class Stores(params IDisposable[] stores) : IDisposable
+	{
+		public void Dispose()
+		{
+			foreach (IDisposable store in stores)
+			{
+				store.Dispose();
+			}
+		}
+	}
+
+	[TestMethod]
+	public async Task MergeRecordsTheAbsoluteDirectoryInHistory()
+	{
+		(MergeCommand command, _, MergeHistoryService history, IDisposable stores) = BuildMerge();
+		using (stores)
+		{
+			int exitCode = -1;
+			string output = await ConsoleCapture.CaptureAsync(async () => exitCode = await ((ICommand<MergeCommand.Settings>)command).ExecuteAsync(
+				Context("merge"),
+				new MergeCommand.Settings { Directory = ".", Filename = "f.txt" },
+				CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+
+			Assert.AreEqual(0, exitCode, output);
+			Assert.HasCount(1, history.List());
+			string recorded = history.List()[0].Directory;
+			Assert.IsTrue(Path.IsPathFullyQualified(recorded), recorded);
+			Assert.AreEqual(Normalize(savedFrom), Normalize(recorded));
+		}
+	}
+
+	[TestMethod]
+	public async Task MergeWarnsWhenASavedBatchHoldsARelativeDirectory()
+	{
+		(MergeCommand command, MergeBatchService batches, _, IDisposable stores) = BuildMerge();
+		using (stores)
+		{
+			// Written straight to the store, as a batch saved before paths were resolved at save time.
+			await batches.SaveAsync("old", new MergeBatchEntry { Directory = ".", Filename = "f.txt" }).ConfigureAwait(false);
+
+			string output = await ConsoleCapture.CaptureAsync(() => ((ICommand<MergeCommand.Settings>)command).ExecuteAsync(
+				Context("merge"),
+				new MergeCommand.Settings { BatchName = "old" },
+				CancellationToken.None)).ConfigureAwait(false);
+
+			StringAssert.Contains(output, "relative directory");
+		}
+	}
 }
