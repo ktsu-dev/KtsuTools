@@ -34,7 +34,7 @@ public class UnknownOptionTests
 	public async Task AMistypedSyncBranchFailsBeforeTouchingAnyRepository()
 	{
 		using TempDirectory directory = new();
-		await File.WriteAllTextAsync(Path.Combine(directory.Path, ".editorconfig"), "root = true\n").ConfigureAwait(false);
+		await File.WriteAllTextAsync(Path.Join(directory.Path, ".editorconfig"), "root = true\n").ConfigureAwait(false);
 
 		(int exit, string output) = await RunAsync(["sync", "--path", directory.Path, "--filename", ".editorconfig", "--brach", "sync/x"]).ConfigureAwait(false);
 
@@ -73,7 +73,7 @@ public class UnknownOptionTests
 
 	private sealed class TempDirectory : IDisposable
 	{
-		public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ktools-318-" + Guid.NewGuid().ToString("N"));
+		public string Path { get; } = System.IO.Path.Join(System.IO.Path.GetTempPath(), "ktools-318-" + Guid.NewGuid().ToString("N"));
 
 		public TempDirectory() => Directory.CreateDirectory(Path);
 
