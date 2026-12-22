@@ -340,7 +340,9 @@ public class PackagesService
 
 		AnsiConsole.MarkupLine($"[blue]Migrating {projectFiles.Count} project(s) to CPM...[/]");
 
-		Dictionary<string, string> allPackages = [];
+		// NuGet package IDs are case-insensitive: two spellings of one ID must become one PackageVersion,
+		// or restore reports NU1506 and the winner depends on item order.
+		Dictionary<string, string> allPackages = new(StringComparer.OrdinalIgnoreCase);
 
 		await AnsiConsole.Progress()
 			.AutoClear(false)

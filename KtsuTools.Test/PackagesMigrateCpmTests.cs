@@ -162,6 +162,20 @@ public class PackagesMigrateCpmTests
 	}
 
 	[TestMethod]
+	public async Task WritesOneEntryAtTheHigherVersionWhenProjectsSpellAPackageIdInDifferentCase()
+	{
+		WriteProject("A", """    <PackageReference Include="Newtonsoft.Json" Version="13.0.1" />""");
+		WriteProject("B", """    <PackageReference Include="newtonsoft.json" Version="13.0.3" />""");
+
+		int exitCode = await BuildService().MigrateToCpmAsync(RootPath).ConfigureAwait(false);
+
+		Assert.AreEqual(0, exitCode);
+		XElement[] entries = [.. XDocument.Load(PropsPath).Descendants("PackageVersion")];
+		Assert.HasCount(1, entries);
+		Assert.AreEqual("13.0.3", entries[0].Attribute("Version")?.Value);
+	}
+
+	[TestMethod]
 	public async Task MigratesAProjectInTheMsBuild2003Namespace()
 	{
 		string projectDirectory = Path.Combine(root, "Legacy");
