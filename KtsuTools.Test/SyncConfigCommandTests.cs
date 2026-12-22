@@ -105,7 +105,7 @@ public sealed class SyncConfigCommandTests : IDisposable
 
 		SyncConfigEntry? saved = service.Get("org-shared");
 		Assert.IsNotNull(saved);
-		Assert.AreEqual("/tmp/repos", saved.Path);
+		Assert.AreEqual(Path.GetFullPath("/tmp/repos"), saved.Path, "The path is stored resolved, which on Windows adds the current drive.");
 		Assert.AreEqual(".editorconfig|.gitignore", string.Join('|', saved.Filenames), "Comma-separated entries expand and duplicates drop, as they do on the sync flag.");
 		Assert.IsTrue(saved.AutoPush);
 		Assert.AreEqual("sync/shared", saved.Branch);

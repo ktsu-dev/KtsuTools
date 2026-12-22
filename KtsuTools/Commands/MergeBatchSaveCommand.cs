@@ -3,6 +3,7 @@
 namespace KtsuTools.Commands;
 
 using System.ComponentModel;
+using System.IO;
 using KtsuTools.Core.UI;
 using KtsuTools.Merge;
 using Spectre.Console;
@@ -54,7 +55,9 @@ public sealed class MergeBatchSaveCommand(MergeBatchService batchService) : Asyn
 
 		MergeBatchEntry entry = new()
 		{
-			Directory = settings.Directory,
+			// Resolved now: a saved batch is run from anywhere, so a relative directory would be
+			// re-read against whatever directory it happens to be run from.
+			Directory = Path.GetFullPath(settings.Directory),
 			Filename = settings.Filename,
 			DiffStyle = canonicalDiffStyle,
 		};

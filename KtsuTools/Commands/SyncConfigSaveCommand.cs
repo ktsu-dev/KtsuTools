@@ -91,7 +91,9 @@ public sealed class SyncConfigSaveCommand(SyncConfigService configService) : Asy
 
 		SyncConfigEntry entry = new()
 		{
-			Path = settings.Path,
+			// Resolved now: a saved configuration is run from anywhere, so a relative path would be
+			// re-read against whatever directory it happens to be run from.
+			Path = System.IO.Path.GetFullPath(settings.Path),
 			Filenames = filenames,
 			AutoPush = settings.AutoPush,
 			Branch = string.IsNullOrWhiteSpace(settings.Branch) ? null : settings.Branch,

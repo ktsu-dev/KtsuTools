@@ -118,6 +118,11 @@ public sealed class SyncCommand(SyncService syncService, SyncConfigService confi
 			}
 
 			AnsiConsole.MarkupLine($"[dim]Running sync configuration '{settings.ConfigName.EscapeMarkup()}'.[/]");
+
+			if (!string.IsNullOrWhiteSpace(saved.Path) && !System.IO.Path.IsPathFullyQualified(saved.Path))
+			{
+				AnsiConsole.MarkupLine($"[yellow]Warning: sync configuration '{settings.ConfigName.EscapeMarkup()}' was saved with the relative path '{saved.Path.EscapeMarkup()}', which is read against the current directory. Save it again to store the absolute path.[/]");
+			}
 		}
 
 		SyncRunOptions options = SyncConfigResolver.Resolve(

@@ -89,6 +89,11 @@ public sealed class MergeCommand(MergeService mergeService, MergeBatchService ba
 			directoryArg = entry.Directory;
 			filenameArg = entry.Filename;
 
+			if (!Path.IsPathFullyQualified(directoryArg))
+			{
+				AnsiConsole.MarkupLine($"[yellow]Warning: batch '{settings.BatchName.EscapeMarkup()}' was saved with the relative directory '{directoryArg.EscapeMarkup()}', which is read against the current directory. Save it again to store the absolute path.[/]");
+			}
+
 			// Batch's saved DiffStyle wins when present; otherwise fall back to the flag (or its default).
 			if (!DiffStyleParser.TryParse(entry.DiffStyle ?? settings.DiffStyle, out diffStyle))
 			{
@@ -111,7 +116,8 @@ public sealed class MergeCommand(MergeService mergeService, MergeBatchService ba
 			}
 		}
 
-		AbsoluteDirectoryPath directory = AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(Path.GetFullPath(directoryArg));
+		string fullDirectory = Path.GetFullPath(directoryArg);
+		AbsoluteDirectoryPath directory = AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(fullDirectory);
 		int exitCode = await mergeService.RunMergeAsync(
 			directory,
 			filenameArg,
@@ -126,7 +132,7 @@ public sealed class MergeCommand(MergeService mergeService, MergeBatchService ba
 			MergeHistoryEntry historyEntry = new()
 			{
 				Timestamp = DateTimeOffset.UtcNow,
-				Directory = directoryArg,
+				Directory = fullDirectory,
 				Filename = filenameArg,
 				DiffStyle = DiffStyleParser.ToCanonicalString(diffStyle),
 				BatchName = isBatch ? settings.BatchName : null,
