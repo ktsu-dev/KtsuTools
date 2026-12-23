@@ -40,4 +40,26 @@ public class ProjectCompareFilesTests
 		Assert.IsTrue(diff.OldText.Lines.All(line => line.Type == ChangeType.Unchanged));
 		Assert.IsTrue(diff.NewText.Lines.All(line => line.Type == ChangeType.Unchanged));
 	}
+	[TestMethod]
+	public void TheTableHasARowForEveryLineOfAShortComparison()
+	{
+		SideBySideDiffModel diff = ProjectService.BuildComparison("a = 1\nb = 2\n", "a = 1   \nb = 2\n");
+
+		Spectre.Console.Table table = ProjectService.BuildComparisonTable("a = 1\nb = 2\n", "a = 1   \nb = 2\n", "left.txt", "right.txt");
+
+		Assert.AreEqual(2, table.Columns.Count);
+		Assert.AreEqual(Math.Max(diff.OldText.Lines.Count, diff.NewText.Lines.Count), table.Rows.Count);
+		Assert.IsNull(table.Caption, "A short comparison shows every line, so it needs no caption.");
+	}
+
+	[TestMethod]
+	public void TheTableShowsTheFirstHundredLinesAndSaysHowManyThereAre()
+	{
+		string longFile = string.Concat(Enumerable.Range(1, 150).Select(i => $"line {i}\n"));
+
+		Spectre.Console.Table table = ProjectService.BuildComparisonTable(longFile, longFile + "extra\n", "left.txt", "right.txt");
+
+		Assert.AreEqual(100, table.Rows.Count);
+		Assert.IsNotNull(table.Caption);
+	}
 }

@@ -180,6 +180,20 @@ public class ProjectService(IGitService gitService, IGitHubService gitHubService
 		string content1 = await File.ReadAllTextAsync(path1, ct).ConfigureAwait(false);
 		string content2 = await File.ReadAllTextAsync(path2, ct).ConfigureAwait(false);
 
+		AnsiConsole.Write(BuildComparisonTable(content1, content2, Path.GetFileName(path1), Path.GetFileName(path2)));
+	}
+
+	/// <summary>
+	/// Builds the Compare Files table: the two files side by side, first 100 rows, with changed lines
+	/// marked.
+	/// </summary>
+	/// <param name="content1">The first file's text.</param>
+	/// <param name="content2">The second file's text.</param>
+	/// <param name="name1">The first file's name, for its column header.</param>
+	/// <param name="name2">The second file's name, for its column header.</param>
+	/// <returns>The table to write.</returns>
+	internal static Table BuildComparisonTable(string content1, string content2, string name1, string name2)
+	{
 		SideBySideDiffModel diff = BuildComparison(content1, content2);
 
 		Table diffTable = new()
@@ -188,8 +202,8 @@ public class ProjectService(IGitService gitService, IGitHubService gitHubService
 			Title = new TableTitle("[bold]File Comparison[/]"),
 		};
 
-		diffTable.AddColumn(new TableColumn(Path.GetFileName(path1).EscapeMarkup()).Width(60));
-		diffTable.AddColumn(new TableColumn(Path.GetFileName(path2).EscapeMarkup()).Width(60));
+		diffTable.AddColumn(new TableColumn(name1.EscapeMarkup()).Width(60));
+		diffTable.AddColumn(new TableColumn(name2.EscapeMarkup()).Width(60));
 
 		int maxLines = Math.Max(diff.OldText.Lines.Count, diff.NewText.Lines.Count);
 		int displayLimit = Math.Min(maxLines, 100);
@@ -211,7 +225,7 @@ public class ProjectService(IGitService gitService, IGitHubService gitHubService
 			diffTable.Caption = new TableTitle($"[dim]Showing first 100 of {maxLines} lines[/]");
 		}
 
-		AnsiConsole.Write(diffTable);
+		return diffTable;
 	}
 
 	/// <summary>
