@@ -163,7 +163,7 @@ public class ProjectService(IGitService gitService, IGitHubService gitHubService
 		}
 	}
 
-	private static async Task CompareLocalFilesAsync(CancellationToken ct)
+	internal static async Task CompareLocalFilesAsync(CancellationToken ct)
 	{
 		string path1 = AnsiConsole.Prompt(
 			new TextPrompt<string>("Enter path to first file:"));

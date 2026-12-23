@@ -10,6 +10,7 @@ using KtsuTools.Project;
 /// are different files, and must not be shown as identical (#347).
 /// </summary>
 [TestClass]
+[DoNotParallelize]
 public class ProjectCompareFilesTests
 {
 	[TestMethod]
@@ -61,5 +62,31 @@ public class ProjectCompareFilesTests
 
 		Assert.AreEqual(100, table.Rows.Count);
 		Assert.IsNotNull(table.Caption);
+	}
+	[TestMethod]
+	public async Task CompareFilesShowsAWhitespaceOnlyDifference()
+	{
+		string root = Path.Join(Path.GetTempPath(), $"ktsu_compare_{Guid.NewGuid():N}");
+		Directory.CreateDirectory(root);
+		try
+		{
+			string left = Path.Join(root, "left.yml");
+			string right = Path.Join(root, "right.yml");
+			await File.WriteAllTextAsync(left, "key:\n  child: 1\n").ConfigureAwait(false);
+			await File.WriteAllTextAsync(right, "key:\n    child: 1\n").ConfigureAwait(false);
+
+			List<ConsoleKeyInfo> keys = [.. left.Select(ScriptedConsole.Char), ScriptedConsole.Key(ConsoleKey.Enter), .. right.Select(ScriptedConsole.Char), ScriptedConsole.Key(ConsoleKey.Enter)];
+
+			string output = await ScriptedConsole.RunAsync(keys, () => ProjectService.CompareLocalFilesAsync(CancellationToken.None)).ConfigureAwait(false);
+
+			StringAssert.Contains(output, "left.yml");
+			StringAssert.Contains(output, "right.yml");
+			StringAssert.Contains(output, "~  child: 1");
+			StringAssert.Contains(output, "~    child: 1");
+		}
+		finally
+		{
+			Directory.Delete(root, recursive: true);
+		}
 	}
 }
