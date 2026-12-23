@@ -278,6 +278,7 @@ public class BuildMonitorServiceTests
 
 		Mock<IUsersClient> users = new();
 		users.Setup(u => u.Get("ktsu-dev")).ReturnsAsync(account);
+		users.Setup(u => u.Current()).ReturnsAsync(json.Deserialize<User>("{\"login\":\"someone-else\",\"type\":\"User\"}"));
 
 		Mock<IRepositoriesClient> repositories = new();
 		Mock<IGitHubClient> client = new();
