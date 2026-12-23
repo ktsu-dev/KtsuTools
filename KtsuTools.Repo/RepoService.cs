@@ -84,6 +84,9 @@ public class RepoService(IGitService gitService, IProcessService processService,
 	private const string DotnetCommand = "dotnet";
 	private const string GitCommand = "git";
 
+	/// <summary>What git writes to stderr when re-applying <c>--autostash</c> conflicts. It still exits 0.</summary>
+	private const string AutostashConflictMessage = "Applying autostash resulted in conflicts";
+
 	private readonly IGitService gitService = gitService;
 	private readonly IProcessService processService = processService;
 	private readonly ISettingsService settingsService = settingsService ?? new SettingsService();
@@ -599,10 +602,37 @@ public class RepoService(IGitService gitService, IProcessService processService,
 			line.Contains("fatal:", StringComparison.OrdinalIgnoreCase) ||
 			line.Contains("CONFLICT", StringComparison.Ordinal));
 
+		// Re-applying the autostash can conflict after a pull that otherwise worked. git still exits
+		// 0 and says so only in a line none of the markers above match, leaving conflict markers in
+		// the working tree and the user's edits in the stash, so ask for unmerged paths as well.
+		bool autostashConflicted = result.Errors.Any(line =>
+			line.Contains(AutostashConflictMessage, StringComparison.OrdinalIgnoreCase));
+
 		if (result.ExitCode == 0 && !hasError)
 		{
-			AnsiConsole.MarkupLine($"  [green]OK[/]   {repoName.EscapeMarkup()}");
-			return true;
+			ProcessResult unmerged = await processService.RunAsync(GitCommand, "diff --name-only --diff-filter=U", repo, ct).ConfigureAwait(false);
+			List<string> unmergedPaths = [.. unmerged.Output.Where(line => !string.IsNullOrWhiteSpace(line)).Select(line => line.Trim())];
+
+			if (unmergedPaths.Count == 0 && !autostashConflicted)
+			{
+				AnsiConsole.MarkupLine($"  [green]OK[/]   {repoName.EscapeMarkup()}");
+				return true;
+			}
+
+			AnsiConsole.MarkupLine($"  [red]FAIL[/] {repoName.EscapeMarkup()}");
+			if (unmergedPaths.Count > 0)
+			{
+				string shown = string.Join(", ", unmergedPaths.Take(3));
+				string more = unmergedPaths.Count > 3 ? $" and {unmergedPaths.Count - 3} more" : string.Empty;
+				AnsiConsole.MarkupLine($"       [dim]conflicts in the working tree: {(shown + more).EscapeMarkup()}[/]");
+			}
+
+			if (autostashConflicted)
+			{
+				AnsiConsole.MarkupLine("       [dim]your local changes are in stash@{0}[/]");
+			}
+
+			return false;
 		}
 
 		AnsiConsole.MarkupLine($"  [red]FAIL[/] {repoName.EscapeMarkup()}");
