@@ -180,8 +180,7 @@ public class ProjectService(IGitService gitService, IGitHubService gitHubService
 		string content1 = await File.ReadAllTextAsync(path1, ct).ConfigureAwait(false);
 		string content2 = await File.ReadAllTextAsync(path2, ct).ConfigureAwait(false);
 
-		SideBySideDiffBuilder diffBuilder = new(new Differ());
-		SideBySideDiffModel diff = diffBuilder.BuildDiffModel(content1, content2);
+		SideBySideDiffModel diff = BuildComparison(content1, content2);
 
 		Table diffTable = new()
 		{
@@ -214,6 +213,17 @@ public class ProjectService(IGitService gitService, IGitHubService gitHubService
 
 		AnsiConsole.Write(diffTable);
 	}
+
+	/// <summary>
+	/// Compares two files line by line for Compare Files. Whitespace counts: two files that differ
+	/// only in indentation or trailing spaces are different files, which matters for YAML, Python
+	/// and Makefiles.
+	/// </summary>
+	/// <param name="content1">The first file's text.</param>
+	/// <param name="content2">The second file's text.</param>
+	/// <returns>The side-by-side model of the two files.</returns>
+	internal static SideBySideDiffModel BuildComparison(string content1, string content2) =>
+		new SideBySideDiffBuilder(new Differ()).BuildDiffModel(content1, content2, ignoreWhitespace: false);
 
 	private static string FormatDiffLine(DiffPiece line) =>
 		line.Type switch
