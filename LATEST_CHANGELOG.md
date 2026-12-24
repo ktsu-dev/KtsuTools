@@ -1,6 +1,25 @@
-## v1.12.2-pre.2 (prerelease)
+## v1.12.2 (patch)
 
-Changes since v1.12.2-pre.1:
+Changes since v1.12.1:
 
-- Bump Polyfill from 12.0.0 to 12.1.0 (dependabot[bot])
+- Drive Compare Files through its prompts in a test (Claude)
+- Build the Compare Files table in a testable method (Claude)
+- Fail repo pull when re-applying the autostash conflicts [patch] (Claude)
+- Count whitespace in the merge preview and Compare Files [patch] (Claude)
+- Drop a FluentAssertions skill file the build generated (Claude)
+- List the token's own private repositories and leave archived ones out (Claude)
+- Bump central PackageVersions in packages update [patch] (Claude)
+- Build test paths with Path.Join (Claude)
+- Draw each live dashboard's first frame once [patch] (Claude)
+- Refuse an option a command does not declare instead of dropping it [patch] (Claude)
+- Cover merge history's absolute directory and the relative-batch warning (Claude)
+- Build the test's temp directory with Path.Join (Claude)
+- Compare saved paths with the current directory as the process reports it (Claude)
+- Save merge batches and sync configs with the absolute path they were saved from [patch] (Claude)
+- Stop calling every 64-bit process critically fragmented in memfrag [patch] (Claude)
+- Write one PackageVersion when projects spell a package ID in different case [patch] (Claude)
+- Keep the nesting of tab-indented bullets in markdown lint (Claude)
+- Report sync commits left unpushed beside another author's commit (Claude)
+- Test every sublist marker rotation against markdownlint's (Claude)
+- Count ordered lists as MD004 sublist nesting levels [patch] (Claude)
 
