@@ -383,7 +383,9 @@ public class MergeService
 	private static void ShowSideBySideDiff(string content1, string content2)
 	{
 		SideBySideDiffBuilder diffBuilder = new(new Differ());
-		SideBySideDiffModel diff = diffBuilder.BuildDiffModel(content1, content2);
+		// Whitespace counts, as it does in the merge itself: otherwise a pair that differs only in
+		// indentation or trailing spaces previews as empty and then raises a conflict.
+		SideBySideDiffModel diff = diffBuilder.BuildDiffModel(content1, content2, ignoreWhitespace: false);
 
 		int total = Math.Max(diff.OldText.Lines.Count, diff.NewText.Lines.Count);
 		List<(bool Deleted, string Text)> changed = [];
@@ -416,7 +418,7 @@ public class MergeService
 
 	private static void ShowUnifiedDiff(string content1, string content2)
 	{
-		List<DiffPiece> lines = [.. InlineDiffBuilder.Diff(content1, content2).Lines.Where(line => line.Type != ChangeType.Imaginary)];
+		List<DiffPiece> lines = [.. InlineDiffBuilder.Diff(content1, content2, ignoreWhiteSpace: false).Lines.Where(line => line.Type != ChangeType.Imaginary)];
 		List<int> changedIndices = [.. Enumerable.Range(0, lines.Count).Where(i => lines[i].Type != ChangeType.Unchanged)];
 
 		// Only changes within the cap are shown; context is taken around those alone, so it

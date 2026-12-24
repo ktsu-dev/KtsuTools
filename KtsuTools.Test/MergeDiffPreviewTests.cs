@@ -67,4 +67,19 @@ public class MergeDiffPreviewTests
 		int omitted = (count * 2) - MergeService.DiffLineCap;
 		StringAssert.Contains(output, $"... (truncated: {omitted} more changed lines not shown)");
 	}
+	[TestMethod]
+	[DataRow(DiffStyle.SideBySide)]
+	[DataRow(DiffStyle.Git)]
+	public async Task ShowsAWhitespaceOnlyDifference(DiffStyle style)
+	{
+		// The merge engine sees indentation and trailing spaces, so the preview must show them too,
+		// or it is empty for a pair the merge then raises a conflict on (#347).
+		string original = "root = true\nindent_style = space\nindent_size = 4\n";
+		string changed = "root = true\nindent_style = space   \n  indent_size = 4\n";
+
+		string output = await PreviewAsync(original, changed, style).ConfigureAwait(false);
+
+		StringAssert.Contains(output, "indent_style = space   ");
+		StringAssert.Contains(output, "  indent_size = 4");
+	}
 }
