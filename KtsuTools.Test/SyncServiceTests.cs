@@ -766,6 +766,90 @@ public class SyncServiceTests
 	}
 
 	[TestMethod]
+	[DoNotParallelize]
+	public async Task RunAsyncExitsNonZeroWhenAutoPushLeavesASyncCommitBesideAnotherAuthorsCommit()
+	{
+		string root = CreateCanonicalTempDirectory("ktsu_sync_push");
+		try
+		{
+			string workspace = CloneAheadOfOrigin(root);
+			string repoRoot = Path.Join(workspace, "repo-a");
+			await File.WriteAllTextAsync(Path.Join(repoRoot, "mine.txt"), "my own work").ConfigureAwait(false);
+			_ = TestGit.Commit(repoRoot, "mine.txt", "My own change", "A Human");
+			RecordingProcessService fake = new();
+
+			int exit = await new SyncService(fake)
+				.RunAsync([workspace], ["shared.txt"], autoPush: true, branch: string.Empty, exclusions: [], CancellationToken.None)
+				.ConfigureAwait(false);
+
+			Assert.AreEqual(0, fake.Calls.Count, "Another author's unpushed commit must still keep the repo from being pushed.");
+			Assert.AreEqual(1, exit, "A run that left its own commit unpushed under --auto-push must not report success.");
+		}
+		finally
+		{
+			DeleteGitTree(root);
+		}
+	}
+
+	[TestMethod]
+	public async Task PushToRemoteAsyncReportsASyncBranchHeldBackByAnotherAuthorAndPushesTheRest()
+	{
+		using TempGitRepo pushable = TempGitRepo.WithInitialCommit();
+		using TempGitRepo mixed = TempGitRepo.WithInitialCommit();
+		using TempGitRepo handEdited = TempGitRepo.WithInitialCommit();
+
+		SyncService.BranchSwitch? pushableSwitch = await SyncGit.SwitchToSyncBranchAsync(pushable.Root, "sync/shared").ConfigureAwait(false);
+		SyncService.BranchSwitch? mixedSwitch = await SyncGit.SwitchToSyncBranchAsync(mixed.Root, "sync/shared").ConfigureAwait(false);
+		SyncService.BranchSwitch? handEditedSwitch = await SyncGit.SwitchToSyncBranchAsync(handEdited.Root, "sync/shared").ConfigureAwait(false);
+		Assert.IsNotNull(pushableSwitch);
+		Assert.IsNotNull(mixedSwitch);
+		Assert.IsNotNull(handEditedSwitch);
+
+		_ = pushable.Commit("shared.txt", "synced content", "KtsuTools");
+		_ = mixed.Commit("review.txt", "reviewer's fix", "A Reviewer");
+		_ = mixed.Commit("shared.txt", "synced content", "KtsuTools");
+		_ = handEdited.Commit("shared.txt", "hand written", "A Human");
+
+		RecordingProcessService fake = new();
+
+		SyncService.PushResult result = await new SyncService(fake)
+			.PushToRemoteAsync([], autoPush: true, "sync/shared", [pushableSwitch, mixedSwitch, handEditedSwitch], CancellationToken.None)
+			.ConfigureAwait(false);
+
+		CollectionAssert.AreEqual(new[] { pushable.Root }, result.Pushed.ToArray(), "The branch the sync wrote by itself is still pushed.");
+		Assert.AreEqual(1, result.HeldBack.Count, "Only the branch holding a sync commit beside another author's is held back; one the sync never touched is not.");
+		Assert.AreEqual(mixed.Root, result.HeldBack[0].RepoRoot);
+		string[] expectedAuthors = ["A Reviewer"];
+		CollectionAssert.AreEqual(expectedAuthors, result.HeldBack[0].OtherAuthors.ToArray());
+	}
+
+	[TestMethod]
+	public async Task FindPushableDirectoriesReportsARepositoryWhoseSyncCommitSitsBesideAnotherAuthors()
+	{
+		string root = CreateCanonicalTempDirectory("ktsu_sync_push");
+		try
+		{
+			string workspace = CloneAheadOfOrigin(root);
+			string repoRoot = Path.Join(workspace, "repo-a");
+			await File.WriteAllTextAsync(Path.Join(repoRoot, "mine.txt"), "my own work").ConfigureAwait(false);
+			_ = TestGit.Commit(repoRoot, "mine.txt", "My own change", "A Human");
+			List<SyncService.HeldBackRepo> heldBack = [];
+
+			Collection<string> pushable = await SyncGit.FindPushableDirectoriesAsync([repoRoot], heldBack).ConfigureAwait(false);
+
+			Assert.AreEqual(0, pushable.Count);
+			Assert.AreEqual(1, heldBack.Count, "The repository's sync commit was left local and must be reported.");
+			Assert.AreEqual(repoRoot, heldBack[0].RepoRoot);
+			string[] expectedAuthors = ["A Human"];
+			CollectionAssert.AreEqual(expectedAuthors, heldBack[0].OtherAuthors.ToArray());
+		}
+		finally
+		{
+			DeleteGitTree(root);
+		}
+	}
+
+	[TestMethod]
 	public async Task RestoreBranchOnTheOriginalBranchAlreadyDoesNothing()
 	{
 		using TempGitRepo repo = TempGitRepo.WithInitialCommit();
