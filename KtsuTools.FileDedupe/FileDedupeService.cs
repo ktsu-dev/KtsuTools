@@ -133,17 +133,13 @@ public class FileDedupeService
 	/// their length of 0: they all hash alike, but they matter for existing (<c>__init__.py</c>,
 	/// <c>.gitkeep</c>, marker files) and removing one saves nothing.
 	/// </summary>
-	private static long TryGetLength(string file)
+	internal static long TryGetLength(string file)
 	{
 		try
 		{
 			return new FileInfo(file).Length;
 		}
-		catch (IOException)
-		{
-			return -1;
-		}
-		catch (UnauthorizedAccessException)
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 		{
 			return -1;
 		}

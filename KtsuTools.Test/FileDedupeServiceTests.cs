@@ -108,6 +108,14 @@ public class FileDedupeServiceTests
 	}
 
 	[TestMethod]
+	public void TryGetLengthReportsAFileThatVanishedSinceTheScanAsUnreadable()
+	{
+		string missing = Path.Join(Path.GetTempPath(), $"ktsu_dedup_gone_{Guid.NewGuid():N}.bin");
+
+		Assert.AreEqual(-1, FileDedupeService.TryGetLength(missing), "A file deleted mid-scan is left out rather than failing the scan.");
+	}
+
+	[TestMethod]
 	public void SummarizeCountsTheFilesThePlansScanFound()
 	{
 		DedupePlan plan = new([], [], []) { FilesScanned = 7 };
