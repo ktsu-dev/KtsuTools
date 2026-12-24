@@ -708,6 +708,123 @@ public class RepoServiceTests
 	}
 
 	[TestMethod]
+	public async Task PullAllAsyncFailsARepositoryWhoseAutostashConflicted()
+	{
+		string root = Path.Join(Path.GetTempPath(), $"ktsu_pull_{Guid.NewGuid():N}");
+		Directory.CreateDirectory(Path.Join(root, "good", ".git"));
+		Directory.CreateDirectory(Path.Join(root, "stashed", ".git"));
+		try
+		{
+			// git exits 0 when re-applying the autostash conflicts, and says so only on stderr.
+			RecordingPullProcessService fake = new(failInDirNamed: "none", autostashConflictInDirNamed: "stashed");
+			RepoService service = new(new Mock<IGitService>().Object, fake);
+			AbsoluteDirectoryPath rootPath = AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(root);
+
+			int exit = 0;
+			string output = await CaptureConsoleAsync(async () => exit = await service.PullAllAsync(rootPath).ConfigureAwait(false)).ConfigureAwait(false);
+
+			Assert.AreEqual(1, exit, "Conflict markers left in the working tree are a failed pull, whatever git's exit code.");
+			StringAssert.Contains(output, "OK   good");
+			StringAssert.Contains(output, "FAIL stashed");
+			StringAssert.Contains(output, "stash@{0}");
+			StringAssert.Contains(output, "a.txt");
+			Assert.IsFalse(output.Contains("All repositories pulled successfully", StringComparison.Ordinal), output);
+		}
+		finally
+		{
+			Directory.Delete(root, recursive: true);
+		}
+	}
+
+	[TestMethod]
+	public async Task PullAllAsyncFailsARepositoryLeftWithUnmergedPaths()
+	{
+		string root = Path.Join(Path.GetTempPath(), $"ktsu_pull_{Guid.NewGuid():N}");
+		Directory.CreateDirectory(Path.Join(root, "unmerged", ".git"));
+		try
+		{
+			// The unmerged paths decide it even when stderr carries none of the known wording.
+			RecordingPullProcessService fake = new(failInDirNamed: "none", unmergedInDirNamed: "unmerged");
+			RepoService service = new(new Mock<IGitService>().Object, fake);
+			AbsoluteDirectoryPath rootPath = AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(root);
+
+			int exit = 0;
+			string output = await CaptureConsoleAsync(async () => exit = await service.PullAllAsync(rootPath).ConfigureAwait(false)).ConfigureAwait(false);
+
+			Assert.AreEqual(1, exit);
+			StringAssert.Contains(output, "FAIL unmerged");
+			StringAssert.Contains(output, "a.txt");
+		}
+		finally
+		{
+			Directory.Delete(root, recursive: true);
+		}
+	}
+
+	[TestMethod]
+	public async Task PullAllAsyncFailsWhenRealGitLeavesAnAutostashConflict()
+	{
+		string root = Path.Join(Path.GetTempPath(), $"ktsu_pull_{Guid.NewGuid():N}");
+		string origin = Path.Join(root, "origin.git");
+		string workspace = Path.Join(root, "ws");
+		string clone = Path.Join(workspace, "clone1");
+		string other = Path.Join(root, "other");
+		Directory.CreateDirectory(workspace);
+		try
+		{
+			TestGit.Run(root, "init", "--bare", "--initial-branch=main", origin);
+			TestGit.Run(root, "clone", origin, other);
+			await File.WriteAllTextAsync(Path.Join(other, "a.txt"), "line1\nline2\n").ConfigureAwait(false);
+			TestGit.Run(other, "add", "a.txt");
+			TestGit.Run(other, "commit", "-m", "first");
+			TestGit.Run(other, "push", "origin", "HEAD:main");
+
+			TestGit.Run(workspace, "clone", origin, clone);
+			// git stash needs an identity, and the service runs git with the repository's own config.
+			TestGit.Run(clone, "config", "user.name", "A Human");
+			TestGit.Run(clone, "config", "user.email", "human@example.test");
+
+			await File.WriteAllTextAsync(Path.Join(other, "a.txt"), "line1 upstream\nline2\n").ConfigureAwait(false);
+			TestGit.Run(other, "commit", "-am", "upstream");
+			TestGit.Run(other, "push", "origin", "HEAD:main");
+
+			await File.WriteAllTextAsync(Path.Join(clone, "a.txt"), "line1 local\nline2\n").ConfigureAwait(false);
+
+			RepoService service = new(new Mock<IGitService>().Object, new ProcessService());
+			AbsoluteDirectoryPath workspacePath = AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(workspace);
+
+			int exit = 0;
+			string output = await CaptureConsoleAsync(async () => exit = await service.PullAllAsync(workspacePath).ConfigureAwait(false)).ConfigureAwait(false);
+
+			Assert.AreEqual("a.txt", TestGit.Run(clone, "diff", "--name-only", "--diff-filter=U"), "The fixture should leave the autostash conflicted.");
+			Assert.AreEqual(1, exit, output);
+			StringAssert.Contains(output, "FAIL clone1");
+		}
+		finally
+		{
+			DeleteTree(root);
+		}
+	}
+
+	/// <summary>
+	/// Deletes a tree that holds git repositories, whose object files git writes read-only.
+	/// </summary>
+	private static void DeleteTree(string root)
+	{
+		if (!Directory.Exists(root))
+		{
+			return;
+		}
+
+		foreach (string file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+		{
+			File.SetAttributes(file, FileAttributes.Normal);
+		}
+
+		Directory.Delete(root, recursive: true);
+	}
+
+	[TestMethod]
 	public async Task FetchAllAsyncFetchesEveryRepositoryWithoutTouchingWorkingTrees()
 	{
 		string root = Path.Join(Path.GetTempPath(), $"ktsu_fetch_{Guid.NewGuid():N}");
@@ -1218,7 +1335,11 @@ public class RepoServiceTests
 		}
 	}
 
-	private sealed class RecordingPullProcessService(string failInDirNamed, string? noUpstreamInDirNamed = null) : IProcessService
+	private sealed class RecordingPullProcessService(
+		string failInDirNamed,
+		string? noUpstreamInDirNamed = null,
+		string? autostashConflictInDirNamed = null,
+		string? unmergedInDirNamed = null) : IProcessService
 	{
 		public List<(string Command, string Arguments, string? WorkingDirectory)> Calls { get; } = [];
 
@@ -1236,6 +1357,24 @@ public class RepoServiceTests
 				return Task.FromResult(string.Equals(dirName, noUpstreamInDirNamed, StringComparison.OrdinalIgnoreCase)
 					? new ProcessResult(128, [], ["fatal: no upstream configured for branch 'local-only'"])
 					: new ProcessResult(0, ["origin/main"], []));
+			}
+
+			bool autostashConflict = string.Equals(dirName, autostashConflictInDirNamed, StringComparison.OrdinalIgnoreCase);
+			bool unmerged = autostashConflict || string.Equals(dirName, unmergedInDirNamed, StringComparison.OrdinalIgnoreCase);
+
+			if (arguments.StartsWith("diff", StringComparison.Ordinal))
+			{
+				return Task.FromResult(new ProcessResult(0, unmerged ? ["a.txt"] : [], []));
+			}
+
+			if (autostashConflict)
+			{
+				return Task.FromResult(new ProcessResult(0, ["Fast-forward"],
+				[
+					"Applying autostash resulted in conflicts.",
+					"Your changes are safe in the stash.",
+					"You can run \"git stash pop\" or \"git stash drop\" at any time.",
+				]));
 			}
 
 			bool fails = string.Equals(dirName, failInDirNamed, StringComparison.OrdinalIgnoreCase);
