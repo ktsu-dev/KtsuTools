@@ -262,7 +262,8 @@ internal static partial class MarkdownLint
 	private static string FixListMarker(string line, ListMarkerStyle markerStyle, int indent, List<(int Indent, bool Ordered)> enclosing)
 	{
 		string trimmed = line.TrimStart();
-		int leadingSpaces = line.Length - trimmed.Length;
+		int leadingLength = line.Length - trimmed.Length;
+		int leadingSpaces = LeadingColumn(line, leadingLength);
 		bool bullet = trimmed.Length > 1 && trimmed[1] == ' ' && (trimmed[0] is '*' or '+' or '-')
 			&& !ThematicBreakRegex().IsMatch(line);
 		bool ordered = OrderedListItemRegex().IsMatch(trimmed);
@@ -292,8 +293,27 @@ internal static partial class MarkdownLint
 		}
 
 		char marker = markerStyle.Resolve(trimmed[0], nesting);
-		string newIndent = underOrderedItem ? line[..leadingSpaces] : new(' ', leadingSpaces / indent * indent);
+		// The new indent comes from the bullet's nesting level, not from dividing its column by the
+		// configured indent: a child indented less than that (one tab, or two spaces under an indent
+		// of 4) would otherwise land at column 0 and become its parent's sibling.
+		string newIndent = underOrderedItem ? line[..leadingLength] : new(' ', nesting * indent);
 		return $"{newIndent}{marker} {trimmed[2..]}";
+	}
+
+	/// <summary>
+	/// The column the first non-whitespace character of <paramref name="line"/> starts at, with a tab
+	/// advancing to the next multiple of 4 as CommonMark specifies.
+	/// </summary>
+	private static int LeadingColumn(string line, int leadingLength)
+	{
+		const int TabStop = 4;
+		int column = 0;
+		for (int i = 0; i < leadingLength; i++)
+		{
+			column = line[i] == '\t' ? ((column / TabStop) + 1) * TabStop : column + 1;
+		}
+
+		return column;
 	}
 
 	/// <summary>

@@ -212,6 +212,24 @@ public class MarkdownLintTests
 	}
 
 	[TestMethod]
+	public void FormatMarkdownKeepsTheNestingOfTabIndentedBullets()
+	{
+		string result = MarkdownLint.FormatMarkdown(Lines("- parent", "\t- child", "\t\t- grandchild", "- sibling"), configPath: null);
+
+		Assert.AreEqual(Lines("- parent", "  - child", "    - grandchild", "- sibling"), result);
+	}
+
+	[TestMethod]
+	public void FormatMarkdownKeepsTheNestingOfBulletsIndentedLessThanTheConfiguredIndent()
+	{
+		string configPath = WriteConfig(".markdownlint.json", "{ \"MD007\": { \"indent\": 4 } }");
+
+		string result = MarkdownLint.FormatMarkdown(Lines("- parent", "  - child", "    - grandchild"), configPath);
+
+		Assert.AreEqual(Lines("- parent", "    - child", "        - grandchild"), result);
+	}
+
+	[TestMethod]
 	[DataRow("asterisk")]
 	[DataRow("plus")]
 	public void FormatMarkdownLeavesYamlFrontMatterUnchanged(string style)
