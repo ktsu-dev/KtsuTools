@@ -24,6 +24,10 @@ using Spectre.Console;
 public class PackagesService
 {
 	private const string VersionAttribute = "Version";
+	private const string VersionOverrideAttribute = "VersionOverride";
+	private const string PackageReferenceItem = "PackageReference";
+	private const string PackageVersionItem = "PackageVersion";
+	private const string CentralPackagesFileName = "Directory.Packages.props";
 
 	/// <summary>The only <c>--source</c> the update looks versions up from: nuget.org.</summary>
 	public const string NuGetSource = "nuget";
@@ -128,15 +132,47 @@ public class PackagesService
 				ProgressTask task = progressContext.AddTask("[green]Updating packages[/]", maxValue: projectFiles.Count);
 				int updatedTotal = 0;
 				int failedTotal = 0;
+				string baseDirectory = ProjectFiles.BaseDirectory(fullPath);
+
+				// Under Central Package Management a reference carries no version: the version lives in
+				// the Directory.Packages.props that governs the project. Those packages are gathered per
+				// props file, so each central version is looked up and bumped once, however many
+				// projects reference it.
+				Dictionary<string, HashSet<string>> centralPackages = new(StringComparer.Ordinal);
+				List<string> centralFiles = [];
 
 				foreach (string projectFile in projectFiles)
 				{
 					ct.ThrowIfCancellationRequested();
-					string relativePath = Path.GetRelativePath(ProjectFiles.BaseDirectory(fullPath), projectFile);
-					(int updated, int failed) = await UpdateProjectPackagesAsync(projectFile, relativePath, whatIf, includePrerelease, ct).ConfigureAwait(false);
+					string relativePath = Path.GetRelativePath(baseDirectory, projectFile);
+					(Dictionary<string, string> pinned, List<string> unversioned) = await ReadProjectPackagesAsync(projectFile, ct).ConfigureAwait(false);
+					(int updated, int failed) = await UpdateFilePackagesAsync(projectFile, PackageReferenceItem, pinned, relativePath, whatIf, includePrerelease, ct).ConfigureAwait(false);
 					updatedTotal += updated;
 					failedTotal += failed;
+
+					if (unversioned.Count > 0 && FindCentralPackagesFile(projectFile) is string centralFile)
+					{
+						if (!centralPackages.TryGetValue(centralFile, out HashSet<string>? names))
+						{
+							names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+							centralPackages[centralFile] = names;
+							centralFiles.Add(centralFile);
+						}
+
+						names.UnionWith(unversioned);
+					}
+
 					task.Increment(1);
+				}
+
+				foreach (string centralFile in centralFiles)
+				{
+					ct.ThrowIfCancellationRequested();
+					string relativePath = Path.GetRelativePath(baseDirectory, centralFile);
+					Dictionary<string, string> central = await ReadCentralVersionsAsync(centralFile, centralPackages[centralFile], ct).ConfigureAwait(false);
+					(int updated, int failed) = await UpdateFilePackagesAsync(centralFile, PackageVersionItem, central, relativePath, whatIf, includePrerelease, ct).ConfigureAwait(false);
+					updatedTotal += updated;
+					failedTotal += failed;
 				}
 
 				return (updatedTotal, failedTotal);
@@ -405,10 +441,13 @@ public class PackagesService
 		return 0;
 	}
 
-	private async Task<(int Updated, int Failed)> UpdateProjectPackagesAsync(string projectFile, string relativePath, bool whatIf, bool includePrerelease, CancellationToken ct)
+	/// <summary>
+	/// Looks up and bumps each of <paramref name="packages"/> where <paramref name="file"/> declares it:
+	/// on its <paramref name="itemName"/> items, <c>PackageReference</c> in a project or
+	/// <c>PackageVersion</c> in a <c>Directory.Packages.props</c>.
+	/// </summary>
+	private async Task<(int Updated, int Failed)> UpdateFilePackagesAsync(string file, string itemName, Dictionary<string, string> packages, string relativePath, bool whatIf, bool includePrerelease, CancellationToken ct)
 	{
-		Dictionary<string, string> packages = await GetPackageReferencesAsync(projectFile, ct).ConfigureAwait(false);
-
 		if (packages.Count == 0)
 		{
 			return (0, 0);
@@ -448,7 +487,7 @@ public class PackagesService
 
 			// Count the bump only once it is on disk: reporting an update the file doesn't hold would let
 			// an unattended run believe a version moved when it didn't.
-			if (!whatIf && !await UpdatePackageVersionInFileAsync(projectFile, packageName, latestVersion, ct).ConfigureAwait(false))
+			if (!whatIf && !await UpdateItemVersionInFileAsync(file, itemName, packageName, latestVersion, ct).ConfigureAwait(false))
 			{
 				AnsiConsole.MarkupLine($"  [red]{relativePath.EscapeMarkup()}: {packageName.EscapeMarkup()} was not updated: its version could not be written[/]");
 				failedCount++;
@@ -459,6 +498,97 @@ public class PackagesService
 		}
 
 		return (updatedCount, failedCount);
+	}
+
+	/// <summary>
+	/// The references in <paramref name="projectFile"/> that <c>packages update</c> can act on: those
+	/// that declare their own version (a <c>Version</c> or a CPM <c>VersionOverride</c>), and the names
+	/// of those that declare none and so take their version from Central Package Management.
+	/// </summary>
+	private static async Task<(Dictionary<string, string> Pinned, List<string> Unversioned)> ReadProjectPackagesAsync(string projectFile, CancellationToken ct)
+	{
+		Dictionary<string, string> pinned = [];
+		List<string> unversioned = [];
+
+		try
+		{
+			string content = await File.ReadAllTextAsync(projectFile, ct).ConfigureAwait(false);
+			XDocument doc = XDocument.Parse(content);
+
+			foreach (XElement packageRef in ProjectXml.PackageReferences(doc))
+			{
+				string? name = packageRef.Attribute("Include")?.Value;
+				if (name is null)
+				{
+					continue;
+				}
+
+				string? version = ReadVersion(packageRef, VersionAttribute) ?? ReadVersion(packageRef, VersionOverrideAttribute);
+				if (version is not null)
+				{
+					pinned[name] = version;
+				}
+				else
+				{
+					unversioned.Add(name);
+				}
+			}
+		}
+		catch (Exception ex) when (ex is IOException or System.Xml.XmlException)
+		{
+			AnsiConsole.MarkupLine($"[yellow]Warning: Could not read {Path.GetFileName(projectFile).EscapeMarkup()}: {ex.Message.EscapeMarkup()}[/]");
+		}
+
+		return (pinned, unversioned);
+	}
+
+	/// <summary>
+	/// The nearest <c>Directory.Packages.props</c> at or above <paramref name="projectFile"/>'s folder,
+	/// which is the one MSBuild imports for it, or <see langword="null"/> when there is none.
+	/// </summary>
+	internal static string? FindCentralPackagesFile(string projectFile)
+	{
+		for (DirectoryInfo? directory = new FileInfo(projectFile).Directory; directory is not null; directory = directory.Parent)
+		{
+			string candidate = Path.Join(directory.FullName, CentralPackagesFileName);
+			if (File.Exists(candidate))
+			{
+				return candidate;
+			}
+		}
+
+		return null;
+	}
+
+	/// <summary>
+	/// The central versions <paramref name="centralFile"/> declares for <paramref name="packageNames"/>.
+	/// </summary>
+	private static async Task<Dictionary<string, string>> ReadCentralVersionsAsync(string centralFile, HashSet<string> packageNames, CancellationToken ct)
+	{
+		Dictionary<string, string> versions = [];
+
+		try
+		{
+			string content = await File.ReadAllTextAsync(centralFile, ct).ConfigureAwait(false);
+			XDocument doc = XDocument.Parse(content);
+
+			foreach (XElement packageVersion in ProjectXml.Items(doc, PackageVersionItem))
+			{
+				string? name = packageVersion.Attribute("Include")?.Value;
+				string? version = ReadVersion(packageVersion, VersionAttribute);
+
+				if (name is not null && version is not null && packageNames.Contains(name))
+				{
+					versions[name] = version;
+				}
+			}
+		}
+		catch (Exception ex) when (ex is IOException or System.Xml.XmlException)
+		{
+			AnsiConsole.MarkupLine($"[yellow]Warning: Could not read {Path.GetFileName(centralFile).EscapeMarkup()}: {ex.Message.EscapeMarkup()}[/]");
+		}
+
+		return versions;
 	}
 
 	private static async Task<Dictionary<string, string>> GetPackageReferencesAsync(string projectFile, CancellationToken ct)
@@ -498,13 +628,21 @@ public class PackagesService
 	/// element.
 	/// </summary>
 	/// <returns><see langword="true"/> when at least one reference was changed and the file was written.</returns>
-	internal static async Task<bool> UpdatePackageVersionInFileAsync(string projectFile, string packageName, string newVersion, CancellationToken ct)
+	internal static Task<bool> UpdatePackageVersionInFileAsync(string projectFile, string packageName, string newVersion, CancellationToken ct) =>
+		UpdateItemVersionInFileAsync(projectFile, PackageReferenceItem, packageName, newVersion, ct);
+
+	/// <summary>
+	/// As <see cref="UpdatePackageVersionInFileAsync"/>, for the <paramref name="itemName"/> items of
+	/// <paramref name="projectFile"/>: <c>PackageReference</c>, or <c>PackageVersion</c> in a
+	/// <c>Directory.Packages.props</c>.
+	/// </summary>
+	internal static async Task<bool> UpdateItemVersionInFileAsync(string projectFile, string itemName, string packageName, string newVersion, CancellationToken ct)
 	{
 		try
 		{
 			(string content, Encoding encoding) = await ReadWithEncodingAsync(projectFile, ct).ConfigureAwait(false);
 			XDocument doc = XDocument.Parse(content, LoadOptions.PreserveWhitespace);
-			IEnumerable<XElement> packageRefs = ProjectXml.PackageReferences(doc);
+			IEnumerable<XElement> packageRefs = ProjectXml.Items(doc, itemName);
 			bool changed = false;
 
 			foreach (XElement packageRef in packageRefs)
@@ -531,12 +669,21 @@ public class PackagesService
 	}
 
 	/// <summary>
-	/// Sets <paramref name="newVersion"/> on one <c>PackageReference</c> when its declared version is
-	/// a concrete, older one, keeping any whitespace around a <c>&lt;Version&gt;</c> element's text.
+	/// Sets <paramref name="newVersion"/> on one item when its declared version is a concrete, older
+	/// one, keeping any whitespace around a <c>&lt;Version&gt;</c> element's text. The version is its
+	/// <c>Version</c> or, on a reference with none, the <c>VersionOverride</c> CPM lets it declare.
 	/// </summary>
-	private static bool SetVersionIfUpgrade(XElement packageRef, string newVersion)
+	private static bool SetVersionIfUpgrade(XElement packageRef, string newVersion) =>
+		Declares(packageRef, VersionAttribute)
+			? SetVersionIfUpgrade(packageRef, VersionAttribute, newVersion)
+			: SetVersionIfUpgrade(packageRef, VersionOverrideAttribute, newVersion);
+
+	private static bool Declares(XElement item, string name) =>
+		item.Attribute(name) is not null || item.Element(item.Name.Namespace + name) is not null;
+
+	private static bool SetVersionIfUpgrade(XElement packageRef, string versionName, string newVersion)
 	{
-		XAttribute? attribute = packageRef.Attribute(VersionAttribute);
+		XAttribute? attribute = packageRef.Attribute(versionName);
 		if (attribute is not null)
 		{
 			if (!IsUpgrade(attribute.Value, newVersion))
@@ -548,7 +695,7 @@ public class PackagesService
 			return true;
 		}
 
-		XElement? element = packageRef.Element(packageRef.Name.Namespace + VersionAttribute);
+		XElement? element = packageRef.Element(packageRef.Name.Namespace + versionName);
 		if (element is null)
 		{
 			return false;
@@ -748,9 +895,11 @@ public class PackagesService
 	/// The version a <c>PackageReference</c> asks for, from its <c>Version</c> attribute or, when it has
 	/// none, from a <c>&lt;Version&gt;</c> child element.
 	/// </summary>
-	private static string? ReadVersion(XElement packageRef) =>
-		packageRef.Attribute(VersionAttribute)?.Value
-		?? packageRef.Element(packageRef.Name.Namespace + VersionAttribute)?.Value.Trim();
+	private static string? ReadVersion(XElement packageRef) => ReadVersion(packageRef, VersionAttribute);
+
+	private static string? ReadVersion(XElement item, string versionName) =>
+		item.Attribute(versionName)?.Value
+		?? item.Element(item.Name.Namespace + versionName)?.Value.Trim();
 
 	/// <summary>
 	/// Removes the version from every <c>PackageReference</c>, whether it is an attribute or a

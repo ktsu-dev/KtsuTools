@@ -17,5 +17,9 @@ internal static class ProjectXml
 {
 	/// <summary>The <c>PackageReference</c> items in <paramref name="doc"/>, in document order.</summary>
 	internal static IEnumerable<XElement> PackageReferences(XDocument doc) =>
-		doc.Descendants().Where(e => e.Name.LocalName == "PackageReference");
+		Items(doc, "PackageReference");
+
+	/// <summary>The <paramref name="itemName"/> items in <paramref name="doc"/>, in document order.</summary>
+	internal static IEnumerable<XElement> Items(XDocument doc, string itemName) =>
+		doc.Descendants().Where(e => e.Name.LocalName == itemName);
 }

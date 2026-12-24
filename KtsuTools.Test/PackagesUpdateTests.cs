@@ -318,6 +318,148 @@ public class PackagesUpdateTests
 		Assert.AreEqual(valid, settings.Validate().Successful);
 	}
 
+	private async Task<(string PropsPath, string ProjectPath, string ProjectOriginal)> WriteCpmLayoutAsync(string centralVersion = "12.0.1")
+	{
+		string propsPath = Path.Join(root, "Directory.Packages.props");
+		await File.WriteAllTextAsync(propsPath, string.Join("\n",
+			"<?xml version=\"1.0\" encoding=\"utf-8\"?>",
+			"<Project>",
+			"  <PropertyGroup>",
+			"    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>",
+			"  </PropertyGroup>",
+			"  <ItemGroup>",
+			"    <!-- pinned for the whole repository -->",
+			"    <PackageVersion Include=\"Central.Pkg\" Version=\"" + centralVersion + "\" />",
+			"    <PackageVersion Include=\"Unused.Pkg\" Version=\"1.0.0\" />",
+			"  </ItemGroup>",
+			"</Project>",
+			string.Empty)).ConfigureAwait(false);
+
+		string projectDirectory = Path.Join(root, "src", "App");
+		Directory.CreateDirectory(projectDirectory);
+		string projectPath = Path.Join(projectDirectory, "App.csproj");
+		string projectOriginal = string.Join("\n",
+			"<Project Sdk=\"Microsoft.NET.Sdk\">",
+			"  <ItemGroup>",
+			"    <PackageReference Include=\"Central.Pkg\" />",
+			"  </ItemGroup>",
+			"</Project>",
+			string.Empty);
+		await File.WriteAllTextAsync(projectPath, projectOriginal).ConfigureAwait(false);
+		return (propsPath, projectPath, projectOriginal);
+	}
+
+	private static HttpResponseMessage Versions(string json) => new(System.Net.HttpStatusCode.OK) { Content = new StringContent(json) };
+
+	[TestMethod]
+	public async Task UpdateBumpsAnOutdatedCentralPackageVersionAndLeavesTheProjectAlone()
+	{
+		(string propsPath, string projectPath, string projectOriginal) = await WriteCpmLayoutAsync().ConfigureAwait(false);
+		string propsOriginal = await File.ReadAllTextAsync(propsPath).ConfigureAwait(false);
+		List<string> asked = [];
+
+		(int exitCode, string output) = await RunUpdateAsync(request =>
+		{
+			asked.Add(request.RequestUri!.AbsolutePath);
+			return Versions("""{"versions":["12.0.1","13.0.4"]}""");
+		}).ConfigureAwait(false);
+
+		Assert.AreEqual(0, exitCode, output);
+		StringAssert.Contains(output, "1 package(s) updated", StringComparison.Ordinal);
+		StringAssert.Contains(output, "Directory.Packages.props", StringComparison.Ordinal);
+		Assert.AreEqual(
+			propsOriginal.Replace("Version=\"12.0.1\"", "Version=\"13.0.4\"", StringComparison.Ordinal),
+			await File.ReadAllTextAsync(propsPath).ConfigureAwait(false),
+			"Only the referenced central version moves; comments, properties and unreferenced entries stay as written.");
+		Assert.AreEqual(projectOriginal, await File.ReadAllTextAsync(projectPath).ConfigureAwait(false));
+		Assert.AreEqual(1, asked.Count, "Only the referenced package is looked up: " + string.Join(", ", asked));
+	}
+
+	[TestMethod]
+	public async Task UpdateWhatIfListsAPendingCentralUpdateWithoutWritingIt()
+	{
+		(string propsPath, string projectPath, string projectOriginal) = await WriteCpmLayoutAsync().ConfigureAwait(false);
+		string propsOriginal = await File.ReadAllTextAsync(propsPath).ConfigureAwait(false);
+
+		using StubHandler handler = new(_ => Versions("""{"versions":["12.0.1","13.0.4"]}"""));
+		using HttpClient httpClient = new(handler, disposeHandler: false);
+		PackagesService service = new(Mock.Of<IProcessService>(), httpClient);
+		int exitCode = -1;
+		string output = await ConsoleCapture.CaptureAsync(async () =>
+			exitCode = await service.UpdateAsync(AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(root), whatIf: true).ConfigureAwait(false)).ConfigureAwait(false);
+
+		Assert.AreEqual(0, exitCode, output);
+		StringAssert.Contains(output, "Central.Pkg", StringComparison.Ordinal);
+		StringAssert.Contains(output, "13.0.4", StringComparison.Ordinal);
+		Assert.AreEqual(propsOriginal, await File.ReadAllTextAsync(propsPath).ConfigureAwait(false));
+		Assert.AreEqual(projectOriginal, await File.ReadAllTextAsync(projectPath).ConfigureAwait(false));
+	}
+
+	[TestMethod]
+	public async Task UpdateLooksACentralPackageUpOnceForEveryProjectThatReferencesIt()
+	{
+		(string propsPath, _, _) = await WriteCpmLayoutAsync().ConfigureAwait(false);
+		string otherDirectory = Path.Join(root, "src", "Other");
+		Directory.CreateDirectory(otherDirectory);
+		await File.WriteAllTextAsync(Path.Join(otherDirectory, "Other.csproj"),
+			"<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"central.pkg\" />\n  </ItemGroup>\n</Project>\n").ConfigureAwait(false);
+		int asked = 0;
+
+		(int exitCode, string output) = await RunUpdateAsync(_ =>
+		{
+			asked++;
+			return Versions("""{"versions":["13.0.4"]}""");
+		}).ConfigureAwait(false);
+
+		Assert.AreEqual(0, exitCode, output);
+		Assert.AreEqual(1, asked);
+		StringAssert.Contains(output, "1 package(s) updated", StringComparison.Ordinal);
+		StringAssert.Contains(await File.ReadAllTextAsync(propsPath).ConfigureAwait(false), "Include=\"Central.Pkg\" Version=\"13.0.4\"", StringComparison.Ordinal);
+	}
+
+	[TestMethod]
+	public async Task UpdateLeavesACentralVersionThatIsAPropertyAlone()
+	{
+		(string propsPath, _, _) = await WriteCpmLayoutAsync("$(CentralVer)").ConfigureAwait(false);
+		string propsOriginal = await File.ReadAllTextAsync(propsPath).ConfigureAwait(false);
+
+		(int exitCode, string output) = await RunUpdateAsync(_ => Versions("""{"versions":["13.0.4"]}""")).ConfigureAwait(false);
+
+		Assert.AreEqual(0, exitCode, output);
+		StringAssert.Contains(output, "Central.Pkg $(CentralVer) skipped", StringComparison.Ordinal);
+		Assert.AreEqual(propsOriginal, await File.ReadAllTextAsync(propsPath).ConfigureAwait(false));
+	}
+
+	[TestMethod]
+	public async Task UpdateBumpsAVersionOverrideInTheProject()
+	{
+		(string propsPath, string projectPath, _) = await WriteCpmLayoutAsync().ConfigureAwait(false);
+		string propsOriginal = await File.ReadAllTextAsync(propsPath).ConfigureAwait(false);
+		string projectOriginal = "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Central.Pkg\" VersionOverride=\"11.0.0\" />\n  </ItemGroup>\n</Project>\n";
+		await File.WriteAllTextAsync(projectPath, projectOriginal).ConfigureAwait(false);
+
+		(int exitCode, string output) = await RunUpdateAsync(_ => Versions("""{"versions":["11.0.0","13.0.4"]}""")).ConfigureAwait(false);
+
+		Assert.AreEqual(0, exitCode, output);
+		StringAssert.Contains(output, "1 package(s) updated", StringComparison.Ordinal);
+		Assert.AreEqual(
+			projectOriginal.Replace("VersionOverride=\"11.0.0\"", "VersionOverride=\"13.0.4\"", StringComparison.Ordinal),
+			await File.ReadAllTextAsync(projectPath).ConfigureAwait(false));
+		Assert.AreEqual(propsOriginal, await File.ReadAllTextAsync(propsPath).ConfigureAwait(false), "The override is the project's own version; the central one is not this project's to move.");
+	}
+
+	[TestMethod]
+	public void FindCentralPackagesFileTakesTheNearestPropsAtOrAboveTheProject()
+	{
+		string nested = Path.Join(root, "a", "b");
+		Directory.CreateDirectory(nested);
+		File.WriteAllText(Path.Join(root, "Directory.Packages.props"), "<Project />");
+		Assert.AreEqual(Path.Join(root, "Directory.Packages.props"), PackagesService.FindCentralPackagesFile(Path.Join(nested, "B.csproj")));
+
+		File.WriteAllText(Path.Join(root, "a", "Directory.Packages.props"), "<Project />");
+		Assert.AreEqual(Path.Join(root, "a", "Directory.Packages.props"), PackagesService.FindCentralPackagesFile(Path.Join(nested, "B.csproj")));
+	}
+
 	private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
 	{
 		protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
