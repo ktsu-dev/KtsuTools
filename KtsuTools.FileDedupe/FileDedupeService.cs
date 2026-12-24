@@ -29,6 +29,15 @@ public sealed record DedupePlan(
 	IReadOnlyList<string> Keepers,
 	IReadOnlyList<string> Removals)
 {
+	/// <summary>How many regular files the scan found, so a caller need not walk the tree again to count them.</summary>
+	public int FilesScanned { get; init; }
+
+	/// <summary>
+	/// How many files were read to be hashed. Only files that share their length with another file
+	/// are, since files of different lengths can never be duplicates.
+	/// </summary>
+	public int FilesHashed { get; init; }
+
 	public long WastedBytes { get; } = ComputeWastedBytes(Groups);
 
 	private static long ComputeWastedBytes(IReadOnlyList<DuplicateGroup> groups)
@@ -77,12 +86,21 @@ public class FileDedupeService
 
 		ReadOnlyCollection<string> files = EnumerateRegularFiles(root);
 
+		// Files of different lengths can never be duplicates, so only a length shared by two or more
+		// files is worth reading the files in full to hash.
+		List<(string Path, long Size)> candidates = [.. files
+			.Select(file => (Path: file, Size: TryGetLength(file)))
+			.Where(entry => entry.Size > 0)
+			.GroupBy(entry => entry.Size)
+			.Where(sameSize => sameSize.Skip(1).Any())
+			.SelectMany(sameSize => sameSize)];
+
 		ConcurrentDictionary<string, ConcurrentBag<(string Path, long Size)>> byHash = new();
 
 		await Parallel.ForEachAsync(
-			files,
+			candidates,
 			new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = Environment.ProcessorCount },
-			(file, token) => HashFileIntoAsync(file, byHash, token)).ConfigureAwait(false);
+			(candidate, token) => HashFileIntoAsync(candidate.Path, candidate.Size, byHash, token)).ConfigureAwait(false);
 
 		List<DuplicateGroup> groups = [];
 		List<string> keepers = [];
@@ -106,7 +124,29 @@ public class FileDedupeService
 			removals.AddRange(paths.Skip(1));
 		}
 
-		return new DedupePlan(groups, keepers, removals);
+		return new DedupePlan(groups, keepers, removals) { FilesScanned = files.Count, FilesHashed = candidates.Count };
+	}
+
+	/// <summary>
+	/// Reads a file's length, or -1 when it cannot be read (deleted mid-scan, access denied), so the
+	/// file is left out of the plan rather than failing the scan. Empty files are left out too, by
+	/// their length of 0: they all hash alike, but they matter for existing (<c>__init__.py</c>,
+	/// <c>.gitkeep</c>, marker files) and removing one saves nothing.
+	/// </summary>
+	private static long TryGetLength(string file)
+	{
+		try
+		{
+			return new FileInfo(file).Length;
+		}
+		catch (IOException)
+		{
+			return -1;
+		}
+		catch (UnauthorizedAccessException)
+		{
+			return -1;
+		}
 	}
 
 	/// <summary>
@@ -152,29 +192,23 @@ public class FileDedupeService
 	}
 
 	/// <summary>
-	/// Hashes a single file and records it under its SHA256. Files that cannot be read
-	/// (locked, deleted mid-scan, access denied) are skipped rather than failing the scan.
-	/// Empty files are skipped too: they all hash alike, but they matter for existing
-	/// (<c>__init__.py</c>, <c>.gitkeep</c>, marker files) and removing one saves nothing.
+	/// Hashes a single file and records it under its SHA256, with the length the scan found. Files
+	/// that cannot be read (locked, deleted mid-scan, access denied) are skipped rather than failing
+	/// the scan.
 	/// </summary>
 	private static async ValueTask HashFileIntoAsync(
 		string file,
+		long size,
 		ConcurrentDictionary<string, ConcurrentBag<(string Path, long Size)>> byHash,
 		CancellationToken ct)
 	{
 		try
 		{
-			if (new FileInfo(file).Length == 0)
-			{
-				return;
-			}
-
 			FileStream stream = File.OpenRead(file);
 			await using (stream.ConfigureAwait(false))
 			{
 				byte[] hashBytes = await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false);
 				string hash = Convert.ToHexString(hashBytes);
-				long size = new FileInfo(file).Length;
 
 				ConcurrentBag<(string Path, long Size)> bag = byHash.GetOrAdd(hash, _ => []);
 				bag.Add((file, size));
@@ -187,6 +221,15 @@ public class FileDedupeService
 		catch (UnauthorizedAccessException)
 		{
 		}
+	}
+
+	/// <summary>Summarizes <paramref name="plan"/>, counting the files its scan found.</summary>
+	/// <param name="plan">The plan to summarize.</param>
+	/// <returns>The plan's statistics.</returns>
+	public DedupeStats Summarize(DedupePlan plan)
+	{
+		Ensure.NotNull(plan);
+		return Summarize(plan, plan.FilesScanned);
 	}
 
 #pragma warning disable CA1822

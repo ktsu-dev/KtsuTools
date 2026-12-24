@@ -55,6 +55,67 @@ public class FileDedupeServiceTests
 	}
 
 	[TestMethod]
+	public async Task PlanAsyncReadsNoFileWhoseLengthNoOtherFileShares()
+	{
+		string root = Path.Combine(Path.GetTempPath(), $"ktsu_dedup_sizes_{Guid.NewGuid():N}");
+		Directory.CreateDirectory(root);
+		try
+		{
+			for (int i = 1; i <= 20; i++)
+			{
+				await File.WriteAllTextAsync(Path.Combine(root, $"f{i}.bin"), new string('x', i)).ConfigureAwait(false);
+			}
+
+			FileDedupeService service = new();
+			DedupePlan plan = await service.PlanAsync(AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(root)).ConfigureAwait(false);
+
+			Assert.AreEqual(20, plan.FilesScanned);
+			Assert.AreEqual(0, plan.FilesHashed, "Files of different lengths cannot be duplicates, so none needs hashing.");
+			Assert.AreEqual(0, plan.Groups.Count);
+		}
+		finally
+		{
+			Directory.Delete(root, recursive: true);
+		}
+	}
+
+	[TestMethod]
+	public async Task PlanAsyncHashesOnlyTheFilesThatShareALength()
+	{
+		string root = Path.Combine(Path.GetTempPath(), $"ktsu_dedup_samesize_{Guid.NewGuid():N}");
+		Directory.CreateDirectory(root);
+		try
+		{
+			await File.WriteAllTextAsync(Path.Combine(root, "a.txt"), "same").ConfigureAwait(false);
+			await File.WriteAllTextAsync(Path.Combine(root, "b.txt"), "same").ConfigureAwait(false);
+			await File.WriteAllTextAsync(Path.Combine(root, "c.txt"), "diff").ConfigureAwait(false);
+			await File.WriteAllTextAsync(Path.Combine(root, "d.txt"), "longer content").ConfigureAwait(false);
+			await File.WriteAllTextAsync(Path.Combine(root, "empty.txt"), string.Empty).ConfigureAwait(false);
+
+			FileDedupeService service = new();
+			DedupePlan plan = await service.PlanAsync(AbsoluteDirectoryPath.Create<AbsoluteDirectoryPath>(root)).ConfigureAwait(false);
+
+			Assert.AreEqual(5, plan.FilesScanned);
+			Assert.AreEqual(3, plan.FilesHashed, "Only the three 4-byte files share a length; the longer and the empty file are never read.");
+			Assert.AreEqual(1, plan.Groups.Count);
+			Assert.AreEqual(4, plan.Groups[0].FileSize);
+			CollectionAssert.AreEquivalent(new[] { Path.Combine(root, "a.txt"), Path.Combine(root, "b.txt") }, plan.Groups[0].Files.ToArray());
+		}
+		finally
+		{
+			Directory.Delete(root, recursive: true);
+		}
+	}
+
+	[TestMethod]
+	public void SummarizeCountsTheFilesThePlansScanFound()
+	{
+		DedupePlan plan = new([], [], []) { FilesScanned = 7 };
+
+		Assert.AreEqual(7, new FileDedupeService().Summarize(plan).FilesScanned);
+	}
+
+	[TestMethod]
 	public async Task PlanAsyncIgnoresSingletonGroups()
 	{
 		string root = Path.Combine(Path.GetTempPath(), $"ktsu_dedup_solo_{Guid.NewGuid():N}");
