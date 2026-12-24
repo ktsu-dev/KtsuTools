@@ -281,7 +281,9 @@ internal static partial class MarkdownLint
 
 		enclosing.RemoveAll(item => item.Indent >= leadingSpaces);
 		bool underOrderedItem = enclosing.Exists(item => item.Ordered);
-		int nesting = enclosing.Count(item => !item.Ordered);
+		// MD004 sublist counts every enclosing list, ordered or not, as markdownlint does: a bullet
+		// under "1. " is one level deeper than a bullet at the margin.
+		int nesting = enclosing.Count;
 		enclosing.Add((leadingSpaces, ordered));
 
 		if (!bullet)
@@ -400,8 +402,10 @@ internal static partial class MarkdownLint
 	/// </summary>
 	/// <remarks>
 	/// <c>consistent</c>, markdownlint's default, takes the document's first bullet marker.
-	/// <c>sublist</c> takes the first marker seen at each nesting level, moving to the next of
-	/// <c>*</c>, <c>+</c>, <c>-</c> when that would repeat the parent level's marker. A style
+	/// <c>sublist</c> takes the first marker seen at each nesting level, counting ordered and
+	/// unordered lists alike. When that would repeat the parent level's marker it moves on the way
+	/// markdownlint's own fix does, <c>-</c> to <c>+</c>, <c>+</c> to <c>*</c>, <c>*</c> to <c>-</c>,
+	/// so this fix and <c>markdownlint --fix</c> pick the same marker for the same input. A style
 	/// markdownlint does not define is treated as <c>consistent</c>, so it never rewrites a
 	/// document into a style nobody configured.
 	/// </remarks>
@@ -434,9 +438,9 @@ internal static partial class MarkdownLint
 
 		private static char NextMarker(char marker) => marker switch
 		{
-			'*' => '+',
-			'+' => '-',
-			_ => '*',
+			'-' => '+',
+			'+' => '*',
+			_ => '-',
 		};
 	}
 
