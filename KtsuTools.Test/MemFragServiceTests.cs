@@ -83,6 +83,27 @@ public class MemFragServiceTests
 	}
 
 	[TestMethod]
+	[DoNotParallelize]
+	public async Task ScanGivesNoFragmentationVerdictForAProcessWithALargeReserveAndASmallCommit()
+	{
+		// The test host is the issue's idle .NET process: the GC reserves far more address space than
+		// it commits, which the old Private / Virtual ratio reported as "Critical fragmentation".
+		using Process self = Process.GetCurrentProcess();
+		Assert.IsGreaterThan(self.PrivateMemorySize64 * 4, self.VirtualMemorySize64, "Precondition: the test host reserves much more than it commits.");
+
+		int exitCode = -1;
+		string output = await ConsoleCapture.CaptureAsync(async () =>
+			exitCode = await MemFragService.ScanProcessAsync(self).ConfigureAwait(false)).ConfigureAwait(false);
+
+		Assert.AreEqual(0, exitCode, output);
+		Assert.DoesNotContain("Critical fragmentation", output);
+		Assert.DoesNotContain("High fragmentation", output);
+		Assert.DoesNotContain("Fragmentation Index", output);
+		Assert.DoesNotContain("Memory Efficiency", output);
+		Assert.Contains("Virtual Memory", output);
+	}
+
+	[TestMethod]
 	public void HasExitedTellsARunningProcessFromAnExitedOne()
 	{
 		using Process child = StartIdleChild();
