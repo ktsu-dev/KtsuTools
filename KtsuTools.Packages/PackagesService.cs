@@ -34,7 +34,8 @@ public class PackagesService
 
 	private readonly IProcessService processService;
 	private readonly HttpClient httpClient;
-	private static readonly HttpClient SharedHttpClient = new();
+	// The registration resource is served gzip-compressed, so the shared client must decompress it.
+	private static readonly HttpClient SharedHttpClient = new(new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All, CheckCertificateRevocationList = true });
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="PackagesService"/> class.
@@ -712,52 +713,112 @@ public class PackagesService
 		return true;
 	}
 
+	/// <summary>
+	/// Looks the newest listed version of <paramref name="packageName"/> up in nuget.org's registration
+	/// (package metadata) resource. Unlike the flat container, the registration says which versions are
+	/// unlisted, which is how an author withdraws a broken or vulnerable release; those are never offered.
+	/// </summary>
+	/// <param name="packageName">The package ID.</param>
+	/// <param name="includePrerelease">Whether a prerelease version may be the result.</param>
+	/// <param name="ct">The cancellation token.</param>
+	/// <returns>The newest qualifying version by NuGet's ordering, null when none qualifies, or the reason the lookup failed.</returns>
 	private async Task<VersionLookup> GetLatestVersionAsync(string packageName, bool includePrerelease, CancellationToken ct)
 	{
 		try
 		{
-			string url = $"https://api.nuget.org/v3-flatcontainer/{packageName.ToLowerInvariant()}/index.json";
-			using HttpResponseMessage response = await httpClient.GetAsync(new Uri(url), ct).ConfigureAwait(false);
+			Uri indexUri = new($"https://api.nuget.org/v3/registration5-gz-semver2/{packageName.ToLowerInvariant()}/index.json");
+			using JsonDocument index = await GetRegistrationJsonAsync(indexUri, ct).ConfigureAwait(false);
 
-			if (!response.IsSuccessStatusCode)
-			{
-				return VersionLookup.Failed($"nuget.org answered {(int)response.StatusCode} {response.ReasonPhrase}");
-			}
-
-			string json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-			using JsonDocument doc = JsonDocument.Parse(json);
-
-			if (!doc.RootElement.TryGetProperty("versions", out JsonElement versionsElement))
+			if (!index.RootElement.TryGetProperty("items", out JsonElement pages) || pages.ValueKind != JsonValueKind.Array)
 			{
 				return VersionLookup.Failed("nuget.org's answer has no version list");
 			}
 
-			string? latestVersion = null;
-
-			foreach (JsonElement versionElement in versionsElement.EnumerateArray())
+			// Pages are ordered by version, so the newest page holding a qualifying version holds the answer.
+			for (int pageIndex = pages.GetArrayLength() - 1; pageIndex >= 0; pageIndex--)
 			{
-				string? version = versionElement.GetString();
-				if (version is null)
+				NuGetVersion? newest = await NewestQualifyingVersionInPageAsync(pages[pageIndex], includePrerelease, ct).ConfigureAwait(false);
+				if (newest is not null)
 				{
-					continue;
+					return VersionLookup.Found(newest.ToNormalizedString());
 				}
-
-				bool isPrerelease = version.Contains('-', StringComparison.Ordinal);
-				if (!includePrerelease && isPrerelease)
-				{
-					continue;
-				}
-
-				latestVersion = version;
 			}
 
-			return VersionLookup.Found(latestVersion);
+			return VersionLookup.Found(null);
 		}
-		catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException
+		catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or KeyNotFoundException
 			|| (ex is TaskCanceledException && !ct.IsCancellationRequested))
 		{
 			return VersionLookup.Failed(ex.Message);
 		}
+	}
+
+	/// <summary>
+	/// Finds the newest listed version in one registration page, fetching the page when the index
+	/// links to it instead of inlining its leaves.
+	/// </summary>
+	private async Task<NuGetVersion?> NewestQualifyingVersionInPageAsync(JsonElement page, bool includePrerelease, CancellationToken ct)
+	{
+		if (page.TryGetProperty("items", out JsonElement leaves))
+		{
+			return NewestQualifyingVersion(leaves, includePrerelease);
+		}
+
+		string pageUrl = page.GetProperty("@id").GetString() ?? throw new InvalidOperationException("nuget.org's answer links a page without an address");
+		using JsonDocument fetched = await GetRegistrationJsonAsync(new Uri(pageUrl), ct).ConfigureAwait(false);
+		return NewestQualifyingVersion(fetched.RootElement.GetProperty("items"), includePrerelease);
+	}
+
+	/// <summary>
+	/// Picks the newest version among registration leaves by NuGet's ordering, skipping unlisted
+	/// versions and, unless <paramref name="includePrerelease"/>, prereleases.
+	/// </summary>
+	/// <param name="leaves">The page's <c>items</c> array of registration leaves.</param>
+	/// <param name="includePrerelease">Whether a prerelease version may be the result.</param>
+	/// <returns>The newest qualifying version, or null when none qualifies.</returns>
+	internal static NuGetVersion? NewestQualifyingVersion(JsonElement leaves, bool includePrerelease)
+	{
+		NuGetVersion? newest = null;
+
+		foreach (JsonElement leaf in leaves.EnumerateArray())
+		{
+			if (!leaf.TryGetProperty("catalogEntry", out JsonElement entry)
+				|| !entry.TryGetProperty("version", out JsonElement versionElement)
+				|| !NuGetVersion.TryParse(versionElement.GetString(), out NuGetVersion? version))
+			{
+				continue;
+			}
+
+			// A missing "listed" means listed: nuget.org writes it out only for unlisted versions.
+			bool listed = !entry.TryGetProperty("listed", out JsonElement listedElement) || listedElement.ValueKind != JsonValueKind.False;
+			if (!listed || (version.IsPrerelease && !includePrerelease))
+			{
+				continue;
+			}
+
+			if (newest is null || version > newest)
+			{
+				newest = version;
+			}
+		}
+
+		return newest;
+	}
+
+	/// <summary>
+	/// Reads one registration document.
+	/// </summary>
+	private async Task<JsonDocument> GetRegistrationJsonAsync(Uri uri, CancellationToken ct)
+	{
+		using HttpResponseMessage response = await httpClient.GetAsync(uri, ct).ConfigureAwait(false);
+
+		if (!response.IsSuccessStatusCode)
+		{
+			throw new HttpRequestException($"nuget.org answered {(int)response.StatusCode} {response.ReasonPhrase}");
+		}
+
+		string json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+		return JsonDocument.Parse(json);
 	}
 
 	private static async Task CreatePackagesPropsAsync(string propsPath, Dictionary<string, string> packages, CancellationToken ct)
