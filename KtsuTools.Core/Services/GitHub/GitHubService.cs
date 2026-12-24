@@ -42,16 +42,35 @@ public class GitHubService : IGitHubService
 	{
 		IGitHubClient client = GetClient();
 
-		// /users/{owner}/repos lists only an organization's public repositories, so an organization
-		// is asked through its own endpoint, which includes the private ones the token can see.
-		User account = await client.User.Get(owner).ConfigureAwait(false);
-		IReadOnlyList<Repository> repos = account.Type == AccountType.Organization
-			? await client.Repository.GetAllForOrg(owner).ConfigureAwait(false)
-			: await client.Repository.GetAllForUser(owner).ConfigureAwait(false);
+		// /users/{owner}/repos lists only public repositories, whatever the token. The token's own
+		// account is asked through /user/repos and an organization through its own endpoint, which
+		// include the private repositories the token can see (ktsu-dev/KtsuTools#307).
+		IReadOnlyList<Repository> repos = await GetOwnerRepositoriesAsync(client, owner).ConfigureAwait(false);
+
+		// An archived repository can never have a new run, so polling it only spends requests.
 		return
 		[
-			.. repos.Select(r => new GitHubRepository(r.Id, r.Name, r.FullName, new Uri(r.HtmlUrl), r.DefaultBranch)),
+			.. repos
+				.Where(r => !r.Archived)
+				.Select(r => new GitHubRepository(r.Id, r.Name, r.FullName, new Uri(r.HtmlUrl), r.DefaultBranch)),
 		];
+	}
+
+	private static async Task<IReadOnlyList<Repository>> GetOwnerRepositoriesAsync(IGitHubClient client, string owner)
+	{
+		User current = await client.User.Current().ConfigureAwait(false);
+		if (string.Equals(current.Login, owner, StringComparison.OrdinalIgnoreCase))
+		{
+			// /user/repos also lists the repositories the token reaches as a collaborator or through
+			// an organization, so only the account's own are kept.
+			IReadOnlyList<Repository> all = await client.Repository.GetAllForCurrent().ConfigureAwait(false);
+			return [.. all.Where(r => string.Equals(r.Owner?.Login, owner, StringComparison.OrdinalIgnoreCase))];
+		}
+
+		User account = await client.User.Get(owner).ConfigureAwait(false);
+		return account.Type == AccountType.Organization
+			? await client.Repository.GetAllForOrg(owner).ConfigureAwait(false)
+			: await client.Repository.GetAllForUser(owner).ConfigureAwait(false);
 	}
 
 	public async Task<IReadOnlyList<GitHubWorkflowRun>> GetWorkflowRunsAsync(string owner, string repo, CancellationToken ct = default)
