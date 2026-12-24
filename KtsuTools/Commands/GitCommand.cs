@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using ktsu.Semantics.Paths;
 using KtsuTools.Core.UI;
+using KtsuTools.Infrastructure;
 using KtsuTools.Repo;
 using Spectre.Console.Cli;
 
@@ -47,20 +48,7 @@ public sealed class GitCommand(RepoService repoService, GitPassThrough passThrou
 		// that hands Spectre the separator instead gets them back through Remaining.Raw, which
 		// Spectre mirrors into Parsed too, so a flag is genuinely lost only when it shows up in
 		// Parsed without showing up in Raw, which is exactly the forgotten-separator case.
-		HashSet<string> rawTokens = new(StringComparer.Ordinal);
-		foreach (string token in context.Remaining.Raw)
-		{
-			rawTokens.Add(token);
-			int equals = token.IndexOf('=', StringComparison.Ordinal);
-			if (equals > 0)
-			{
-				rawTokens.Add(token[..equals]);
-			}
-		}
-
-		string[] dropped = [.. context.Remaining.Parsed
-			.Select(group => group.Key)
-			.Where(key => !rawTokens.Contains(key))];
+		string[] dropped = UnknownOptionInterceptor.UnknownOptions(context.Remaining);
 
 		if (dropped.Length > 0)
 		{

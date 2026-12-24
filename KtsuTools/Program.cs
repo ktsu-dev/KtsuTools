@@ -71,6 +71,7 @@ internal static class Program
 		{
 			ConfigureCommands(config);
 			config.SetExceptionHandler((ex, _) => HandleException(ex));
+			config.SetInterceptor(new UnknownOptionInterceptor());
 		});
 
 		return app.Run(cliArgs);
