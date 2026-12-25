@@ -486,6 +486,97 @@ public class MarkdownLintTests
 		StringAssert.Contains(output.ReplaceLineEndings(string.Empty), "ignoring markdownlint config");
 	}
 
+	// markdownlint names a rule by ID, alias, any letter case, or a tag that covers it, and the fixer
+	// recognised only the exact upper-case ID, so the rest ran the rule anyway (ktsu-dev/KtsuTools#314).
+	[TestMethod]
+	[DataRow("{ \"no-trailing-spaces\": false }", "MD009")]
+	[DataRow("{ \"md009\": false }", "MD009")]
+	[DataRow("{ \"whitespace\": false }", "MD009")]
+	[DataRow("{ \"NO-TRAILING-SPACES\": false }", "MD009")]
+	[DataRow("{ \"no-multiple-blanks\": false }", "MD012")]
+	[DataRow("{ \"md012\": false }", "MD012")]
+	[DataRow("{ \"whitespace\": false }", "MD012")]
+	[DataRow("{ \"blank_lines\": false }", "MD012")]
+	[DataRow("{ \"ul-style\": false }", "MD004")]
+	[DataRow("{ \"md004\": false }", "MD004")]
+	[DataRow("{ \"bullet\": false }", "MD004")]
+	[DataRow("{ \"ul\": false }", "MD004")]
+	[DataRow("{ \"no-missing-space-atx\": false }", "MD018")]
+	[DataRow("{ \"md018\": false }", "MD018")]
+	[DataRow("{ \"headings\": false }", "MD018")]
+	[DataRow("{ \"atx\": false }", "MD018")]
+	[DataRow("{ \"spaces\": false }", "MD018")]
+	[DataRow("{ \"no-multiple-space-atx\": false }", "MD019")]
+	[DataRow("{ \"md019\": false }", "MD019")]
+	[DataRow("{ \"headings\": false }", "MD019")]
+	[DataRow("{ \"atx\": false }", "MD019")]
+	[DataRow("{ \"spaces\": false }", "MD019")]
+	[DataRow("{ \"DEFAULT\": false }", "MD009")]
+	public void FormatMarkdownLeavesARuleDisabledByAliasLowercaseIdOrTagAlone(string config, string rule)
+	{
+		string input = TriggeringInput(rule);
+
+		Assert.AreEqual(input, MarkdownLint.FormatMarkdown(input, WriteConfig(".markdownlint.json", config)),
+			$"{config} should turn {rule} off.");
+	}
+
+	[TestMethod]
+	[DataRow("{ \"whitespace\": false, \"MD009\": true }", "MD009")]
+	[DataRow("{ \"MD009\": true, \"whitespace\": false }", "MD009")]
+	[DataRow("{ \"default\": false, \"whitespace\": true }", "MD012")]
+	[DataRow("{ \"headings\": false, \"no-missing-space-atx\": true }", "MD018")]
+	public void FormatMarkdownLetsARulesOwnEntryOverrideItsTagAndATagOverrideTheDefault(string config, string rule)
+	{
+		string input = TriggeringInput(rule);
+
+		Assert.AreNotEqual(input, MarkdownLint.FormatMarkdown(input, WriteConfig(".markdownlint.json", config)),
+			$"{config} should leave {rule} on.");
+	}
+
+	[TestMethod]
+	[DataRow("{ \"no-multiple-blanks\": { \"maximum\": 2 } }")]
+	[DataRow("{ \"md012\": { \"maximum\": 2 } }")]
+	public void FormatMarkdownReadsMaximumBlankLinesGivenUnderAnAlias(string config)
+	{
+		string input = Lines("a", string.Empty, string.Empty, "b");
+
+		Assert.AreEqual(input, MarkdownLint.FormatMarkdown(input, WriteConfig(".markdownlint.json", config)));
+	}
+
+	[TestMethod]
+	public void FormatMarkdownReadsTheListStyleGivenUnderAnAlias()
+	{
+		string configPath = WriteConfig(".markdownlint.json", "{ \"ul-style\": { \"style\": \"asterisk\" } }");
+
+		Assert.AreEqual(Lines("* one", "* two"), MarkdownLint.FormatMarkdown(Lines("- one", "- two"), configPath));
+	}
+
+	[TestMethod]
+	public void FormatMarkdownReadsTheHardBreakWidthGivenUnderAnAlias()
+	{
+		string configPath = WriteConfig(".markdownlint.json", "{ \"no-trailing-spaces\": { \"br_spaces\": 3 } }");
+
+		Assert.AreEqual(Lines("Line one   ", "Line two"), MarkdownLint.FormatMarkdown(Lines("Line one   ", "Line two"), configPath));
+	}
+
+	[TestMethod]
+	public void FormatMarkdownReadsTheListIndentGivenUnderAnAlias()
+	{
+		string configPath = WriteConfig(".markdownlint.json", "{ \"ul-indent\": { \"indent\": 4 } }");
+
+		Assert.AreEqual(Lines("- one", "    - two"), MarkdownLint.FormatMarkdown(Lines("- one", "  - two"), configPath));
+	}
+
+	private static string TriggeringInput(string rule) => rule switch
+	{
+		"MD009" => Lines("Line one   ", "Line two"),
+		"MD012" => Lines("a", string.Empty, string.Empty, string.Empty, "b"),
+		"MD004" => Lines("- one", "* two"),
+		"MD018" => Lines("#Heading"),
+		"MD019" => Lines("##  Heading"),
+		_ => throw new ArgumentOutOfRangeException(nameof(rule), rule, "No triggering input for this rule."),
+	};
+
 	private static string WriteConfig(string fileName, string content)
 	{
 		string directory = Path.Combine(Path.GetTempPath(), "ktsu-markdownlint-" + Guid.NewGuid().ToString("N"));
