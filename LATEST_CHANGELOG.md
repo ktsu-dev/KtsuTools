@@ -1,6 +1,6 @@
-## v1.12.3-pre.1 (prerelease)
+## v1.12.3 (patch)
 
 Changes since v1.12.2:
 
-- Bump the ktsu group with 16 updates (dependabot[bot])
+- Honour markdownlint rules named by alias, any case or tag [patch] (Claude)
 
