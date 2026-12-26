@@ -131,12 +131,7 @@ internal static partial class MarkdownLint
 			return content;
 		}
 
-		int maximum = 1;
-		if (config is not null && config.TryGetValue("MD012", out JsonElement md012)
-			&& md012.ValueKind == JsonValueKind.Object && md012.TryGetProperty("maximum", out JsonElement maxProp))
-		{
-			maximum = maxProp.GetInt32();
-		}
+		int maximum = GetConfigInt(config, "MD012", "maximum", 1);
 
 		string[] lines = content.Split(Environment.NewLine);
 		bool[] fenced = FindFencedLines(lines);
@@ -466,8 +461,7 @@ internal static partial class MarkdownLint
 
 	private static string GetConfigString(Dictionary<string, JsonElement>? config, string rule, string property, string defaultValue)
 	{
-		if (config is not null && config.TryGetValue(rule, out JsonElement element)
-			&& element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out JsonElement prop))
+		if (FindRuleOptions(config, rule) is JsonElement element && element.TryGetProperty(property, out JsonElement prop))
 		{
 			return prop.GetString() ?? defaultValue;
 		}
@@ -477,8 +471,7 @@ internal static partial class MarkdownLint
 
 	private static int GetConfigInt(Dictionary<string, JsonElement>? config, string rule, string property, int defaultValue)
 	{
-		if (config is not null && config.TryGetValue(rule, out JsonElement element)
-			&& element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out JsonElement prop))
+		if (FindRuleOptions(config, rule) is JsonElement element && element.TryGetProperty(property, out JsonElement prop))
 		{
 			return prop.GetInt32();
 		}
@@ -496,7 +489,7 @@ internal static partial class MarkdownLint
 		// markdownlint keeps a two-space hard line break unless br_spaces says otherwise, and treats a
 		// br_spaces below 2 as "no hard breaks allowed".
 		int brSpaces = 2;
-		if (config is not null && config.TryGetValue("MD009", out JsonElement md009) && md009.ValueKind == JsonValueKind.Object
+		if (FindRuleOptions(config, "MD009") is JsonElement md009
 			&& md009.TryGetProperty("br_spaces", out JsonElement brProp) && brProp.ValueKind == JsonValueKind.Number)
 		{
 			brSpaces = brProp.GetInt32();
@@ -543,6 +536,76 @@ internal static partial class MarkdownLint
 		return content;
 	}
 
+	/// <summary>
+	/// The aliases and tags markdownlint accepts for each rule this fixer implements, besides its ID.
+	/// </summary>
+	private static readonly Dictionary<string, (string[] Aliases, string[] Tags)> RuleNames = new(StringComparer.OrdinalIgnoreCase)
+	{
+		["MD004"] = (["ul-style"], ["bullet", "ul"]),
+		["MD007"] = (["ul-indent"], ["bullet", "ul", "indentation"]),
+		["MD009"] = (["no-trailing-spaces"], ["whitespace"]),
+		["MD012"] = (["no-multiple-blanks"], ["whitespace", "blank_lines"]),
+		["MD018"] = (["no-missing-space-atx"], ["headings", "atx", "spaces"]),
+		["MD019"] = (["no-multiple-space-atx"], ["headings", "atx", "spaces"]),
+	};
+
+	/// <summary>
+	/// Finds the config entries that govern a rule, matching keys case-insensitively as markdownlint
+	/// does: the rule's own entry (its ID or an alias), the entry of a tag that covers it, and
+	/// <c>default</c>. Where a config repeats one of these, the later entry wins.
+	/// </summary>
+	/// <param name="config">The parsed config.</param>
+	/// <param name="rule">The rule's ID, such as <c>MD009</c>.</param>
+	/// <returns>The entries found, each <see langword="null"/> when the config has none.</returns>
+	private static (JsonElement? Rule, JsonElement? Tag, JsonElement? Default) FindRuleEntries(Dictionary<string, JsonElement> config, string rule)
+	{
+		(string[] aliases, string[] tags) = RuleNames[rule];
+		JsonElement? ruleEntry = null;
+		JsonElement? tagEntry = null;
+		JsonElement? defaultEntry = null;
+		foreach ((string key, JsonElement value) in config)
+		{
+			if (string.Equals(key, rule, StringComparison.OrdinalIgnoreCase) || aliases.Contains(key, StringComparer.OrdinalIgnoreCase))
+			{
+				ruleEntry = value;
+			}
+			else if (tags.Contains(key, StringComparer.OrdinalIgnoreCase))
+			{
+				tagEntry = value;
+			}
+			else if (string.Equals(key, "default", StringComparison.OrdinalIgnoreCase))
+			{
+				defaultEntry = value;
+			}
+		}
+
+		return (ruleEntry, tagEntry, defaultEntry);
+	}
+
+	/// <summary>
+	/// Finds the options object configured for a rule, under its ID, an alias, or a tag that covers it.
+	/// </summary>
+	/// <param name="config">The parsed config, or <see langword="null"/> when there is none.</param>
+	/// <param name="rule">The rule's ID, such as <c>MD009</c>.</param>
+	/// <returns>The options object, or <see langword="null"/> when the rule has none.</returns>
+	private static JsonElement? FindRuleOptions(Dictionary<string, JsonElement>? config, string rule)
+	{
+		if (config is null)
+		{
+			return null;
+		}
+
+		(JsonElement? ruleEntry, JsonElement? tagEntry, _) = FindRuleEntries(config, rule);
+		return (ruleEntry ?? tagEntry) is JsonElement entry && entry.ValueKind == JsonValueKind.Object ? entry : null;
+	}
+
+	/// <summary>
+	/// Whether a rule runs. A rule's own entry, by ID or alias, wins over a tag that covers it, and a
+	/// tag wins over <c>default</c> (ktsu-dev/KtsuTools#314).
+	/// </summary>
+	/// <param name="config">The parsed config, or <see langword="null"/> when there is none.</param>
+	/// <param name="ruleName">The rule's ID, such as <c>MD009</c>.</param>
+	/// <returns><see langword="false"/> only when the governing entry is <c>false</c>.</returns>
 	private static bool IsRuleEnabled(Dictionary<string, JsonElement>? config, string ruleName)
 	{
 		if (config is null)
@@ -550,22 +613,8 @@ internal static partial class MarkdownLint
 			return true;
 		}
 
-		if (config.TryGetValue(ruleName, out JsonElement ruleValue))
-		{
-			if (ruleValue.ValueKind == JsonValueKind.False)
-			{
-				return false;
-			}
-
-			return true;
-		}
-
-		if (config.TryGetValue("default", out JsonElement defaultValue))
-		{
-			return defaultValue.ValueKind != JsonValueKind.False;
-		}
-
-		return true;
+		(JsonElement? ruleEntry, JsonElement? tagEntry, JsonElement? defaultEntry) = FindRuleEntries(config, ruleName);
+		return (ruleEntry ?? tagEntry ?? defaultEntry) is not JsonElement entry || entry.ValueKind != JsonValueKind.False;
 	}
 
 	[GeneratedRegex(@"^ {0,3}([-*_])( *\1){2,} *$")]
