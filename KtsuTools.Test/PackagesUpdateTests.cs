@@ -174,12 +174,66 @@ public class PackagesUpdateTests
 
 		(int exitCode, string output) = await RunUpdateAsync(_ => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
 		{
-			Content = new StringContent("""{"versions":["12.0.1","13.0.4","14.0.0-beta"]}"""),
+			Content = new StringContent(RegistrationJson("12.0.1", "13.0.4", "14.0.0-beta")),
 		}).ConfigureAwait(false);
 
 		Assert.AreEqual(0, exitCode, output);
 		StringAssert.Contains(output, "1 package(s) updated", StringComparison.Ordinal);
 		StringAssert.Contains(await File.ReadAllTextAsync(projectPath).ConfigureAwait(false), "Version=\"13.0.4\"", StringComparison.Ordinal);
+	}
+
+	[TestMethod]
+	public async Task UpdateNeverBumpsToAnUnlistedVersion()
+	{
+		string projectPath = await WritePinnedProjectAsync().ConfigureAwait(false);
+		List<string> asked = [];
+
+		(int exitCode, string output) = await RunUpdateAsync(request =>
+		{
+			asked.Add(request.RequestUri!.AbsoluteUri);
+			return Versions(RegistrationJson("12.0.1", "13.0.4", "!14.0.0"));
+		}).ConfigureAwait(false);
+
+		Assert.AreEqual(0, exitCode, output);
+		string project = await File.ReadAllTextAsync(projectPath).ConfigureAwait(false);
+		StringAssert.Contains(project, "Version=\"13.0.4\"", StringComparison.Ordinal, "14.0.0 is unlisted, so 13.0.4 is the newest version the author still offers.");
+		Assert.AreEqual("https://api.nuget.org/v3/registration5-gz-semver2/pinned.pkg/index.json", asked.Single());
+	}
+
+	[TestMethod]
+	public async Task UpdatePicksTheHighestVersionWhateverOrderNuGetListsThemIn()
+	{
+		string projectPath = await WritePinnedProjectAsync().ConfigureAwait(false);
+
+		(int exitCode, string output) = await RunUpdateAsync(_ => Versions(RegistrationJson("13.0.4", "12.0.10", "12.0.2"))).ConfigureAwait(false);
+
+		Assert.AreEqual(0, exitCode, output);
+		StringAssert.Contains(await File.ReadAllTextAsync(projectPath).ConfigureAwait(false), "Version=\"13.0.4\"", StringComparison.Ordinal);
+	}
+
+	[TestMethod]
+	public async Task UpdateFetchesLinkedPagesNewestFirstAndSkipsAPageWithNothingListed()
+	{
+		string projectPath = await WritePinnedProjectAsync().ConfigureAwait(false);
+		const string Base = "https://api.nuget.org/v3/registration5-gz-semver2/pinned.pkg/";
+		List<string> asked = [];
+
+		(int exitCode, string output) = await RunUpdateAsync(request =>
+		{
+			string uri = request.RequestUri!.AbsoluteUri;
+			asked.Add(uri);
+			return uri switch
+			{
+				Base + "index.json" => Versions($$"""{"count":3,"items":[{"@id":"{{Base}}page/1.json"},{"@id":"{{Base}}page/2.json"},{"@id":"{{Base}}page/3.json"}]}"""),
+				Base + "page/3.json" => Versions($$"""{"items":{{RegistrationLeaves("!15.0.0", "!14.0.0")}}}"""),
+				Base + "page/2.json" => Versions($$"""{"items":{{RegistrationLeaves("12.0.1", "13.0.4")}}}"""),
+				_ => new HttpResponseMessage(System.Net.HttpStatusCode.NotFound),
+			};
+		}).ConfigureAwait(false);
+
+		Assert.AreEqual(0, exitCode, output);
+		StringAssert.Contains(await File.ReadAllTextAsync(projectPath).ConfigureAwait(false), "Version=\"13.0.4\"", StringComparison.Ordinal);
+		CollectionAssert.AreEqual(new[] { Base + "index.json", Base + "page/3.json", Base + "page/2.json" }, asked, "Pages hold ascending versions, so the lookup stops at the newest page with a listed version.");
 	}
 
 	[TestMethod]
@@ -199,7 +253,7 @@ public class PackagesUpdateTests
 
 		(int exitCode, string output) = await RunUpdateAsync(_ => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
 		{
-			Content = new StringContent("""{"versions":["12.0.1","13.0.4"]}"""),
+			Content = new StringContent(RegistrationJson("12.0.1", "13.0.4")),
 		}).ConfigureAwait(false);
 
 		Assert.AreEqual(0, exitCode, output);
@@ -257,7 +311,7 @@ public class PackagesUpdateTests
 			File.WriteAllText(projectPath, Replaced);
 			return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
 			{
-				Content = new StringContent("""{"versions":["12.0.1","13.0.4"]}"""),
+				Content = new StringContent(RegistrationJson("12.0.1", "13.0.4")),
 			};
 		}).ConfigureAwait(false);
 
@@ -351,6 +405,22 @@ public class PackagesUpdateTests
 
 	private static HttpResponseMessage Versions(string json) => new(System.Net.HttpStatusCode.OK) { Content = new StringContent(json) };
 
+	/// <summary>
+	/// A nuget.org registration index with one inlined page holding <paramref name="versions"/>. A version
+	/// written with a leading <c>!</c> is unlisted.
+	/// </summary>
+	private static string RegistrationJson(params string[] versions) =>
+		$$$"""{"count":1,"items":[{"count":{{{versions.Length}}},"items":{{{RegistrationLeaves(versions)}}}}]}""";
+
+	/// <summary>
+	/// A JSON array of registration leaves for <paramref name="versions"/>. A version written with a
+	/// leading <c>!</c> is unlisted.
+	/// </summary>
+	private static string RegistrationLeaves(params string[] versions) =>
+		"[" + string.Join(",", versions.Select(version => version.StartsWith('!')
+			? $$$"""{"catalogEntry":{"version":"{{{version[1..]}}}","listed":false}}"""
+			: $$$"""{"catalogEntry":{"version":"{{{version}}}"}}""")) + "]";
+
 	[TestMethod]
 	public async Task UpdateBumpsAnOutdatedCentralPackageVersionAndLeavesTheProjectAlone()
 	{
@@ -361,7 +431,7 @@ public class PackagesUpdateTests
 		(int exitCode, string output) = await RunUpdateAsync(request =>
 		{
 			asked.Add(request.RequestUri!.AbsolutePath);
-			return Versions("""{"versions":["12.0.1","13.0.4"]}""");
+			return Versions(RegistrationJson("12.0.1", "13.0.4"));
 		}).ConfigureAwait(false);
 
 		Assert.AreEqual(0, exitCode, output);
@@ -381,7 +451,7 @@ public class PackagesUpdateTests
 		(string propsPath, string projectPath, string projectOriginal) = await WriteCpmLayoutAsync().ConfigureAwait(false);
 		string propsOriginal = await File.ReadAllTextAsync(propsPath).ConfigureAwait(false);
 
-		using StubHandler handler = new(_ => Versions("""{"versions":["12.0.1","13.0.4"]}"""));
+		using StubHandler handler = new(_ => Versions(RegistrationJson("12.0.1", "13.0.4")));
 		using HttpClient httpClient = new(handler, disposeHandler: false);
 		PackagesService service = new(Mock.Of<IProcessService>(), httpClient);
 		int exitCode = -1;
@@ -408,7 +478,7 @@ public class PackagesUpdateTests
 		(int exitCode, string output) = await RunUpdateAsync(_ =>
 		{
 			asked++;
-			return Versions("""{"versions":["13.0.4"]}""");
+			return Versions(RegistrationJson("13.0.4"));
 		}).ConfigureAwait(false);
 
 		Assert.AreEqual(0, exitCode, output);
@@ -423,7 +493,7 @@ public class PackagesUpdateTests
 		(string propsPath, _, _) = await WriteCpmLayoutAsync("$(CentralVer)").ConfigureAwait(false);
 		string propsOriginal = await File.ReadAllTextAsync(propsPath).ConfigureAwait(false);
 
-		(int exitCode, string output) = await RunUpdateAsync(_ => Versions("""{"versions":["13.0.4"]}""")).ConfigureAwait(false);
+		(int exitCode, string output) = await RunUpdateAsync(_ => Versions(RegistrationJson("13.0.4"))).ConfigureAwait(false);
 
 		Assert.AreEqual(0, exitCode, output);
 		StringAssert.Contains(output, "Central.Pkg $(CentralVer) skipped", StringComparison.Ordinal);
@@ -438,7 +508,7 @@ public class PackagesUpdateTests
 		string projectOriginal = "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Central.Pkg\" VersionOverride=\"11.0.0\" />\n  </ItemGroup>\n</Project>\n";
 		await File.WriteAllTextAsync(projectPath, projectOriginal).ConfigureAwait(false);
 
-		(int exitCode, string output) = await RunUpdateAsync(_ => Versions("""{"versions":["11.0.0","13.0.4"]}""")).ConfigureAwait(false);
+		(int exitCode, string output) = await RunUpdateAsync(_ => Versions(RegistrationJson("11.0.0", "13.0.4"))).ConfigureAwait(false);
 
 		Assert.AreEqual(0, exitCode, output);
 		StringAssert.Contains(output, "1 package(s) updated", StringComparison.Ordinal);
