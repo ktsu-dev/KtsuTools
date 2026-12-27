@@ -1,6 +1,9 @@
-## v1.12.3 (patch)
+## v1.12.4 (patch)
 
-Changes since v1.12.2:
+Changes since v1.12.3:
 
-- Honour markdownlint rules named by alias, any case or tag [patch] (Claude)
+- Cover the unreadable-file branch of the dedup length read (Claude)
+- Build the new dedup test paths with Path.Join (Claude)
+- Hash only files that share a length in dedup, and count the scan once for stats [patch] (Claude)
+- Skip unlisted versions in packages update and pick the highest by NuGet rules [patch] (Claude)
 
