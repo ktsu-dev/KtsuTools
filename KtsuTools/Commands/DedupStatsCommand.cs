@@ -23,10 +23,8 @@ public sealed class DedupStatsCommand(FileDedupeService dedupeService) : AsyncCo
 			return 1;
 		}
 
-		int filesScanned = FileDedupeService.EnumerateRegularFiles(path.ToString()).Count;
-
 		DedupePlan plan = await dedupeService.PlanAsync(path, scope.Token).ConfigureAwait(false);
-		DedupeStats stats = dedupeService.Summarize(plan, filesScanned);
+		DedupeStats stats = dedupeService.Summarize(plan);
 
 		Table table = new();
 		table.AddColumn("Metric");
